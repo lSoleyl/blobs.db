@@ -100,6 +100,7 @@
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="BlobCache.cpp" />
     <ClCompile Include="Database.cpp" />
     <ClCompile Include="DatabasesState.cpp" />
     <ClCompile Include="HeldLocks.cpp" />
@@ -131,8 +132,10 @@
     <ClInclude Include="include\blobs\Range.hpp" />
     <ClInclude Include="include\blobs\Session.hpp" />
     <ClInclude Include="include\blobs\Transaction.hpp" />
+    <ClInclude Include="include\internal\BlobCache.hpp" />
     <ClInclude Include="include\internal\DatabasesState.hpp" />
     <ClInclude Include="include\internal\HeldLocks.hpp" />
+    <ClInclude Include="include\internal\MemoryState.hpp" />
     <ClInclude Include="include\internal\Network.hpp" />
     <ClInclude Include="include\internal\TransactionsState.hpp" />
     <ClInclude Include="pch.hpp" />

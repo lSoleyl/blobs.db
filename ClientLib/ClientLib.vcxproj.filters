@@ -48,6 +48,9 @@
     <ClCompile Include="MultiBlobRequest.cpp">
       <Filter>Quelldateien</Filter>
     </ClCompile>
+    <ClCompile Include="BlobCache.cpp">
+      <Filter>Quelldateien</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="ClientLib.md" />
@@ -94,6 +97,12 @@
     </ClInclude>
     <ClInclude Include="include\blobs\MultiBlobRequest.hpp">
       <Filter>Headerdateien\blobs</Filter>
+    </ClInclude>
+    <ClInclude Include="include\internal\BlobCache.hpp">
+      <Filter>Headerdateien\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="include\internal\MemoryState.hpp">
+      <Filter>Headerdateien\internal</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>
