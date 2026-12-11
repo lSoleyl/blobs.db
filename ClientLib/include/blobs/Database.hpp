@@ -21,6 +21,7 @@ namespace network::message {
 
 namespace internal {
   struct HeldLocks;
+  class BlobCache;
 }
 
 /** The following enum can be passed to most read operations to specify what kind of lock will be acquired.
@@ -646,8 +647,7 @@ private:
   ~Database();
   Database& operator=(const Database&) = delete;
 
-  class BlobCache;
-  std::unique_ptr<BlobCache> cache;
+  std::unique_ptr<internal::BlobCache> cache;
   std::unique_ptr<internal::HeldLocks> stickyLocks; // Locks held past the end of the last transaction
   Session::Handle session; // the session, in which this database was created
   struct MVCC {

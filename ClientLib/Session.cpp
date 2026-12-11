@@ -6,6 +6,7 @@
 #include <internal/Network.hpp>
 #include <internal/TransactionsState.hpp>
 #include <internal/DatabasesState.hpp>
+#include <internal/MemoryState.hpp>
 
 #include <mutex>
 
@@ -24,6 +25,7 @@ struct Session::State {
   std::atomic<std::thread::id> lockedBy;
   internal::Network network;
   internal::TransactionsState transactions; // Used by Transaction class
+  internal::MemoryState memory; // lru cache management
   std::map<connection_id, internal::DatabasesState> databases; // used by Database class
 };
 
@@ -133,6 +135,10 @@ internal::TransactionsState& Session::Transactions() {
 
 internal::DatabasesState& Session::Databases(connection_id connectionId) {
   return state->databases[connectionId];
+}
+
+internal::MemoryState& Session::Memory() {
+  return state->memory;
 }
 
 void Session::EraseDatabase(connection_id connectionId, database_id databaseId) {

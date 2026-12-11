@@ -11,6 +11,7 @@ namespace internal {
   class Network;
   class TransactionsState;
   class DatabasesState;
+  class MemoryState;
 }
 
 /** The session represents a client instance, inside the client. It allows one process to open multiple connections to the
@@ -131,6 +132,11 @@ public:
    *  Only call this AFTER locking the session through Lock()!
    */
   internal::DatabasesState& Databases(connection_id connectionId);
+
+
+  /** Access to the session's memory state (managing LRU cache eviction)
+   */
+  internal::MemoryState& Memory();
 
   /** Removes a database (that is about to be deleted) from the session's database map
    */

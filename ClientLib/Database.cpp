@@ -11,124 +11,21 @@
 #include <network/message/All.hpp>
 #include <common/BlobLocation.hpp>
 #include <common/Encoding.hpp>
+#include <internal/BlobCache.hpp>
 
 #include <charconv>
 #include <algorithm>
 
 namespace blobs {
-
-class Database::BlobCache {
-public:
-  struct CachedBlob {
-    std::vector<uint8_t> data;
-    commit_id lastUpdated; // commit id when the blob was last updated (according to the cache)
-    uint64_t transactionId; // the id of the client transaction when this blobs was last written to the cache
-    TODO("add some LRU counter to decache rarely used blobs and save memory?")
-
-      std::pair<const void*, blob_size> Data() const {
-      return std::pair<const void*, blob_size>(data.data(), static_cast<blob_size>(data.size()));
-    }
-  };
-
-  /** Read a cached blob from the cache or return nullptr if no blob is cached
-   */
-  CachedBlob* Get(const BlobLocation& location) {
-    auto pos = cache.find(location);
-    return (pos != cache.end()) ? &pos->second : nullptr;
-  }
-
-  /** Update stored blob with the specified data and commit id. This is used during transaction commit.
-   */
-  void Update(const BlobLocation& location, std::vector<uint8_t> data, commit_id lastUpdated, uint64_t transactionId) {
-    auto& cachedBlob = cache[location];
-    cachedBlob.data = std::move(data);
-    cachedBlob.lastUpdated = lastUpdated;
-    cachedBlob.transactionId = transactionId;
-  }
+static_assert(!"Define LRU head, lru tail... and update the doubly linked list when touching blobs");
+static_assert(!"How do I make sure that I don't throw out a blob that is still needed? Can I mark them somehow?...maybe with a txn id");
+static_assert(!"A per database LRU cache would be easiest to implement (removing entries is easier), but it is less useful than a global one");
 
 
-  /** Updates the transaction id for all blob specified in locks to the passed transaction id. This is used when first accessing 
-   *  a database inside a new transaction to ensure that the blobs for which we kept sticky locks from the last transaction will be directly
-   *  read from cache in the next transaction instead of asking the server. (That is the whole point of sticky locks)
-   */
-  void UpdateTxnIdForHeldLocks(const internal::HeldLocks& locks, uint64_t transactionId) {
-    for (auto& lock : locks.read) {
-      if (auto blob = Get(lock)) {
-        blob->transactionId = transactionId;
-      }
-    }
-
-    for (auto& lock : locks.write) {
-      if (auto blob = Get(lock)) {
-        blob->transactionId = transactionId;
-      }
-    }
-  }
-
-
-  /** Store/Update blob data in the cache and return a reference to the stored blob
-   */
-  CachedBlob& Set(const BlobLocation& location, const void* data, blob_size size, commit_id lastUpdated, uint64_t transactionId) {
-    auto& cachedBlob = cache[location];
-    cachedBlob.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
-    cachedBlob.lastUpdated = lastUpdated;
-    cachedBlob.transactionId = transactionId;
-    return cachedBlob;
-  }
-
-  /** Simply removes a cached blob location from the blob cache
-   */
-  void RemoveBlob(const BlobLocation& location) {
-    cache.erase(location);
-  }
-
-  /** Removes all cached blobs in the specified cluster (used during cluster deletion)
-   */
-  void RemoveCluster(segment_id segment, cluster_id cluster) {
-    // This operation is not very efficient due to us using an unordered map here, but switch to a regular map
-    // just to speed up this rather rare operation doesn't justify the cost.
-
-    // First collect all entries to be deleted
-    std::vector<BlobLocation> toDelete;
-    for (auto& [location, _] : cache) {
-      if (location.segment == segment && location.cluster == cluster) {
-        toDelete.push_back(location);
-      }
-    }
-
-    // Then erase them one by one
-    for (auto& location : toDelete) {
-      cache.erase(location);
-    }
-  }
-
-  /** Removes all cached blobs in the specified segment (used during segment deletion)
-   */
-  void RemoveSegment(segment_id segment) {
-    // This operation is not very efficient due to us using an unordered map here, but switch to a regular map
-    // just to speed up this rather rare operation doesn't justify the cost.
-
-    // First collect all entries to be deleted
-    std::vector<BlobLocation> toDelete;
-    for (auto& [location, _] : cache) {
-      if (location.segment == segment) {
-        toDelete.push_back(location);
-      }
-    }
-
-    // Then erase them one by one
-    for (auto& location : toDelete) {
-      cache.erase(location);
-    }
-  }
-
-private:
-  std::unordered_map<BlobLocation, CachedBlob> cache;
-};
 
 
 Database::Database(const Session::Handle& session, std::string name, database_id id, connection_id connectionId, bool useMVCC) : name(std::move(name)), id(id), connectionId(connectionId), 
-  cache(new BlobCache), session(session), useStickyLocks(session->Transactions().useStickyLocks), lockTimeoutMs(session->Transactions().lockTimeoutMs) 
+  cache(new internal::BlobCache), session(session), useStickyLocks(session->Transactions().useStickyLocks), lockTimeoutMs(session->Transactions().lockTimeoutMs) 
 {
   assert(session->OwnsLock());
   session->Databases(connectionId).openedDatabases.emplace(id, this);
@@ -494,7 +391,7 @@ void Database::ReadBlobs(MultiBlobRequest& blobs, Lock lock) {
   
   struct RequestedBlob {
     BlobsRead::BlobAddress address; // location + cachedCommitId
-    BlobCache::CachedBlob* cachedBlob = nullptr; // if we already have the blob cached it will be stored here in case the server has the same version
+    internal::BlobCache::CachedBlob* cachedBlob = nullptr; // if we already have the blob cached it will be stored here in case the server has the same version
     MultiBlobRequest::BlobEntry* requestEntry = nullptr; // reference to the corresponding entry from the MultiBlobRequest
   };
   std::vector<RequestedBlob> blobsToLoad;
@@ -1181,6 +1078,9 @@ Session::Handle Database::GetSession() const {
 }
 
 void Database::UpdateCacheForCommittedBlob(const BlobLocation& location, std::vector<uint8_t> data, commit_id commitId, uint64_t transactionId) {
+  // The only logical place to store the LRU head/tail is the session...
+  // The caller should already hold the session lock when doing anything database related
+  assert(session->OwnsLock());
   cache->Update(location, std::move(data), commitId, transactionId);
 }
 

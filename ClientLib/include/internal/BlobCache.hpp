@@ -1,0 +1,88 @@
+#pragma once
+
+#include <blobs/Config.hpp>
+#include <blobs/Session.hpp>
+#include <common/BlobLocation.hpp>
+#include <internal/HeldLocks.hpp>
+#include <internal/MemoryState.hpp>
+
+namespace blobs::internal {
+  
+/** The blob lookup cache used by every database to store recently touched blobs to avoid
+ *  unnecessary database communication if the blob has already been read this transaction.
+ */
+class BlobCache {
+public:
+  /** The blob cache is constructed with a reference to the session. We don't take a handle here, because
+   *  the database owning this cache already does so and the cache only lives as long as its owning database.
+   */
+  BlobCache(blobs::Session& session);
+
+  struct CachedBlob {
+    std::vector<uint8_t> data;
+    commit_id lastUpdated; // commit id when the blob was last updated (according to the cache)
+    uint64_t transactionId; // the id of the client transaction when this blobs was last written to the cache
+
+    struct LruEntry {
+      ~LruEntry();
+
+      /** This method will deregister this entry from the LRU list and then delete the cached blob from the blob cache
+       */
+      void Evict(MemoryState& memory);
+
+      static_assert(!"I need to know how much memory can be evicted...");
+
+      LruEntry* prev = nullptr;
+      LruEntry* next = nullptr;
+      // The owner and location are required to be able to remove a cached entry from the cache again
+      BlobCache* owner = nullptr;
+      BlobLocation location;
+    };
+    
+    LruEntry lru;
+
+
+    std::pair<const void*, blob_size> Data() const;
+  };
+
+
+  /** Read a cached blob from the cache or return nullptr if no blob is cached
+   */
+  CachedBlob* Get(const BlobLocation& location);
+
+  /** Update stored blob with the specified data and commit id. This is used during transaction commit.
+   */
+  void Update(const BlobLocation& location, std::vector<uint8_t> data, commit_id lastUpdated, uint64_t transactionId);
+
+
+  /** Updates the transaction id for all blob specified in locks to the passed transaction id. This is used when first accessing
+   *  a database inside a new transaction to ensure that the blobs for which we kept sticky locks from the last transaction will be directly
+   *  read from cache in the next transaction instead of asking the server. (That is the whole point of sticky locks)
+   */
+  void UpdateTxnIdForHeldLocks(const internal::HeldLocks& locks, uint64_t transactionId);
+
+
+  /** Store/Update blob data in the cache and return a reference to the stored blob
+   */
+  CachedBlob& Set(const BlobLocation& location, const void* data, blob_size size, commit_id lastUpdated, uint64_t transactionId);
+
+  /** Simply removes a cached blob location from the blob cache
+   */
+  void RemoveBlob(const BlobLocation& location);
+
+  /** Removes all cached blobs in the specified cluster (used during cluster deletion)
+   */
+  void RemoveCluster(segment_id segment, cluster_id cluster);
+
+  /** Removes all cached blobs in the specified segment (used during segment deletion)
+   */
+  void RemoveSegment(segment_id segment);
+
+private:
+  blobs::Session& session;
+  std::unordered_map<BlobLocation, CachedBlob> cache;
+
+};
+
+}
+
