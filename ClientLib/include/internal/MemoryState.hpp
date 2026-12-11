@@ -9,26 +9,36 @@ public:
   using LruEntry = BlobCache::CachedBlob::LruEntry;
 
   static_assert(!"Memory limit");
-  static_assert(!"Keep track of currently used memory");
-  
 
-  /** Moves a previously registerd LRU entry to the head of the LRU list
+  /** Registers a new entry to the LRU list and puts enters it as new head
+   * 
+   * @param entry the entry to register
+   * @param size the entry's current size
    */
-  void Touch(LruEntry& entry);
-
-  /** Registers a new entry to the LRU list
-   */
-  void Register(LruEntry& entry);
+  void Register(LruEntry& entry, size_t size);
 
   /** Just deregisters the LRU entry from the LRU list. DOES NOT evict the entry.
+   *  
+   * @param entry the entry to remove
+   * @param size the size of the entry (evictableMemory) will be reduced accordingly
    */
-  void Deregister(LruEntry& entry);
+  void Deregister(LruEntry& entry, size_t size);
+
+  /** Moves a previously registerd LRU entry to the head of the LRU list
+   *
+   * @param entry the entry to move to the head of the LRU list
+   * @param sizeChange optional change in size to apply to evictableMemory in case the entry
+   *                   has changed in size during the last access.
+   */
+  void Touch(LruEntry& entry, int64_t sizeChange = 0);
 
 
   struct {
     LruEntry* head = nullptr;
     LruEntry* tail = nullptr;
   } lru;
+
+  size_t evictableMemory = 0;
 };
 
 }

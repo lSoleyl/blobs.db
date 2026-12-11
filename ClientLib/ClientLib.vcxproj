@@ -104,6 +104,7 @@
     <ClCompile Include="Database.cpp" />
     <ClCompile Include="DatabasesState.cpp" />
     <ClCompile Include="HeldLocks.cpp" />
+    <ClCompile Include="MemoryState.cpp" />
     <ClCompile Include="MultiBlobRequest.cpp" />
     <ClCompile Include="Network.cpp" />
     <ClCompile Include="pch.cpp">
