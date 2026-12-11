@@ -831,7 +831,7 @@ void Database::DeleteBlob(segment_id segment, cluster_id cluster, blob_id blob) 
   // This must be done explicitly as the server cannot know that we want to delete a blob when requesting the write lock, especially
   // if we first write into the blob and only later in the transaction delete it.
   if (transaction.GetLockType(this, BlobLocation(segment, cluster, constants::BlobListId)) != Transaction::LockMode::Write) {
-    // FIXME once we support multi blob requests, we could send just one request for locking both blobs
+    FIXME("Once we support multi blob requests, we could send just one request for locking both blobs");
     WriteLockNoContent(BlobLocation(segment, cluster, constants::BlobListId)); // we don't fetch the content of the blob, we are only interested in the lock
   }
 

@@ -17,6 +17,7 @@ public:
    *  the database owning this cache already does so and the cache only lives as long as its owning database.
    */
   BlobCache(blobs::Session& session);
+  ~BlobCache();
 
   struct CachedBlob {
     std::vector<uint8_t> data;
@@ -43,7 +44,20 @@ public:
 
 
     std::pair<const void*, blob_size> Data() const;
+
+    /** Calculates the total size of this cached blob
+     */
+    size_t MemorySize() const;
+
+    /** Deregisters this cached blob from the memory manager's LRU list. This should be called before deleting this cached entry.
+     *  This will not remove the noe from Cache itself, just deregister it from the linked LRU list
+     * 
+     * @post owner == nullptr
+     */
+    void DeregisterFrom(internal::MemoryState& memory);
   };
+
+  
 
 
   /** Read a cached blob from the cache or return nullptr if no blob is cached
