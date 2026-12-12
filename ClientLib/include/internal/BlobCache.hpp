@@ -27,11 +27,10 @@ public:
     struct LruEntry {
       ~LruEntry();
 
-      /** This method will deregister this entry from the LRU list and then delete the cached blob from the blob cache
+      /** This method will deregister this entry from the LRU list and then delete the cached blob from the blob cache.
+       *  It is called by MemoryState::Register() on the LRU's tail if the memory limit has been reached to make space for the new entry.
        */
       void Evict(MemoryState& memory);
-
-      static_assert(!"I need to know how much memory can be evicted...");
 
       LruEntry* prev = nullptr;
       LruEntry* next = nullptr;
@@ -64,7 +63,9 @@ public:
    */
   CachedBlob* Get(const BlobLocation& location);
 
-  /** Update stored blob with the specified data and commit id. This is used during transaction commit.
+  /** Update stored blob with the specified data and commit id. This is used during transaction commit
+   *  to transfer the data written to the blob from the transaction's cache into the database's blob cache 
+   *  to avoid re-requesting the just written blob on the next transaction from the server.
    */
   void Update(const BlobLocation& location, std::vector<uint8_t> data, commit_id lastUpdated, uint64_t transactionId);
 
@@ -93,6 +94,11 @@ public:
   void RemoveSegment(segment_id segment);
 
 private:
+  /** Registers the cached blob to the session's LRU memory manager entering it into the LRU list
+   */
+  void RegisterCachedBlobToLRU(CachedBlob& cachedBlob, const BlobLocation& location);
+
+
   blobs::Session& session;
   std::unordered_map<BlobLocation, CachedBlob> cache;
 

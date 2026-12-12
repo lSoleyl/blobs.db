@@ -37,6 +37,7 @@ void LRUCache::Touch(Element& element) {
   // So cut out the element either from the middle or from the end
   if (element.lru.next) {
     // Not the last entry of the cache
+    assert(element.lru.prev); // The compiler was warning about this potentially being null, but it cannot be, because it is in the list and is not the list's head
     element.lru.prev->lru.next = element.lru.next;
     element.lru.next->lru.prev = element.lru.prev;
   } else {

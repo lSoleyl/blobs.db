@@ -8,6 +8,9 @@ namespace blobs::internal {
 void MemoryState::Register(LruEntry& entry, size_t size) {
   assert(entry.owner && !entry.prev && !entry.next); // owner should be already set when entering into the LRU and the entry itself must not be in LRU yet
 
+  // Evict entries from list to make space for the new entry
+  MakeSpace(size);
+  
   if (auto oldHead = std::exchange(lru.head, &entry)) {
     // Not the first entry -> link both entries
     entry.next = oldHead;
@@ -78,6 +81,19 @@ void MemoryState::Touch(LruEntry& entry, int64_t sizeChange) {
   // else this entry is already the LRU head, so nothing to do
 
   evictableMemory += sizeChange;
+}
+
+
+void MemoryState::MakeSpace(size_t size) {
+  static_assert(!"check for the multi blob marker here too (to ensure all returned blobs of a multi blob request stay cached)");
+
+  while (evictableMemory + size > memoryLimit && evictableMemory) {
+    // Entering the new element would exceed the memory limit and we have memory to evict
+    assert(lru.tail); // having evictable memory implies that we have at least one element in the LRU list
+    
+    // Evict the tail (this will deregister this entry from the LRU and delete the cached blob itself)
+    lru.tail->Evict(*this);
+  }
 }
 
 

@@ -32,13 +32,19 @@ public:
    */
   void Touch(LruEntry& entry, int64_t sizeChange = 0);
 
+private:
+  /** Called in register to evict the least recently used entries to make enough space for
+   *  a new entry of the given size.
+   */
+  void MakeSpace(size_t size);
 
-  struct {
+  struct Lru {
     LruEntry* head = nullptr;
     LruEntry* tail = nullptr;
   } lru;
 
   size_t evictableMemory = 0;
+  size_t memoryLimit = std::numeric_limits<size_t>::max();
 };
 
 }

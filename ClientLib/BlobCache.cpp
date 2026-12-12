@@ -54,7 +54,7 @@ BlobCache::~BlobCache() {
 
 
 BlobCache::CachedBlob* BlobCache::Get(const BlobLocation& location) {
-  static_assert(!"LRU touch here?");
+  static_assert(!"LRU touch here? When is this being called"); // in UpdateTxnIdForHeldLocks... where else?
 
   auto pos = cache.find(location);
   return (pos != cache.end()) ? &pos->second : nullptr;
@@ -63,12 +63,22 @@ BlobCache::CachedBlob* BlobCache::Get(const BlobLocation& location) {
 void BlobCache::Update(const BlobLocation& location, std::vector<uint8_t> data, commit_id lastUpdated, uint64_t transactionId) {
   assert(session.OwnsLock()); // No cache update without a session lock!
 
-  static_assert(!"This is being called when whe update the cached content of a just committed blob... Should we touch the blob here?");
+  auto [pos, newEntry] = cache.emplace(location);
+  auto& cachedBlob = pos->second;
 
-  auto& cachedBlob = cache[location];
+  size_t previousSize = cachedBlob.data.capacity();
   cachedBlob.data = std::move(data);
   cachedBlob.lastUpdated = lastUpdated;
   cachedBlob.transactionId = transactionId;
+
+  if (newEntry) {
+    // A new blob -> enter into session's LRU list
+    RegisterCachedBlobToLRU(cachedBlob, location);
+  } else {
+    // An already existing blob -> move to head and update the memory capacity
+    auto memoryDelta = static_cast<int64_t>(cachedBlob.data.capacity()) - static_cast<int64_t>(previousSize);
+    session.Memory().Touch(cachedBlob.lru, memoryDelta);
+  }
 }
 
 
@@ -100,10 +110,7 @@ BlobCache::CachedBlob& BlobCache::Set(const BlobLocation& location, const void* 
   cachedBlob.transactionId = transactionId;
 
   if (newEntry) {
-    // Enter into LRU memory management list
-    cachedBlob.lru.owner = this;
-    cachedBlob.lru.location = location;
-    session.Memory().Register(cachedBlob.lru, cachedBlob.MemorySize());
+    RegisterCachedBlobToLRU(cachedBlob, location);
   }
 
   return cachedBlob;
@@ -113,14 +120,18 @@ void BlobCache::RemoveBlob(const BlobLocation& location) {
   assert(session.OwnsLock());
 
   auto pos = cache.find(location);
-  assert(pos != cache.end()); // We should not try to remove blobs from the cache that are not there, right?
-  static_assert(!"What if the blob has been evicted from cache before?");
 
-  // Remove from LRU list
-  pos->second.DeregisterFrom(session.Memory());
+  if (pos != cache.end()) {
+    // We usually shouldn't call RemoveBlob on blobs that are not in cache, but LRU eviction may 
+    // evict a blob that was inserted into the cache during the current transaction and the database 
+    // doesn't know which blobs are evicted from cache and when this happens, so we cannot be too strict here.
 
-  // Erase from cache itself
-  cache.erase(pos);
+    // Remove from LRU list
+    pos->second.DeregisterFrom(session.Memory());
+
+    // Erase from cache itself
+    cache.erase(pos);
+  }
 }
 
 void BlobCache::RemoveCluster(segment_id segment, cluster_id cluster) {
@@ -157,6 +168,13 @@ void BlobCache::RemoveSegment(segment_id segment) {
   for (auto& location : toDelete) {
     RemoveBlob(location);
   }
+}
+
+
+void BlobCache::RegisterCachedBlobToLRU(CachedBlob& cachedBlob, const BlobLocation& location) {
+  cachedBlob.lru.owner = this;
+  cachedBlob.lru.location = location;
+  session.Memory().Register(cachedBlob.lru, cachedBlob.MemorySize());
 }
 
 
