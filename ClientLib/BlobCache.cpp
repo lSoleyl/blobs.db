@@ -43,7 +43,7 @@ BlobCache::BlobCache(blobs::Session& session) : session(session) {}
 BlobCache::~BlobCache() {
   // Here we must deregister all cached blobs from the LRU before deleting them.
   // Otherwise the LRU list will contain pointers at deleted entries.
-  assert(session.OwnsLock()); // Or should we take the lock here? Will this always be true?
+  assert(session.OwnsLock()); // Lock is taken in Database::Close()
 
   auto& memory = session.Memory();
   for (auto& [location, cachedBlob] : cache) {

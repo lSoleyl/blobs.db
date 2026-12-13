@@ -33,7 +33,7 @@ Database::Database(const Session::Handle& session, std::string name, database_id
 }
 
 Database::~Database() {
-  assert(!session->OwnsLock()); // because we unlock it right before deletion to avoid holding past the session's deletion (in case the database is the last object referencing the session)
+  assert(session->OwnsLock()); // Lock is taken in Database::Close()
   session->EraseDatabase(connectionId, id);
 }
 
@@ -1059,6 +1059,7 @@ Range<segment_id> Database::GetAllSegments(Lock lock) {
 void Database::Close() {
   auto sessionLock = session->Lock();
 
+
   if (Transaction::IsRunning(session)) {
     throw exception::DbCloseDuringTxn(name);
   }
@@ -1089,11 +1090,18 @@ void Database::Close() {
     throw Exception("Unexpected server response to DatabaseClose");
   }
 
-  // Important: We have to release the session lock BEFORE we delete this as this database may be the last object referencing the session,
-  //            which would in turn delete the session state and with it the mutex.
-  sessionLock.Unlock();
-
+  // Important: We copy the session handle here BEFORE deleting the database as this database MAY be the last object referencing this session
+  //            in which case the session would be destroyed with it together with the mutex we are currently holding. To prevent that we copy 
+  //            the session handle to keep the session alive at least until AFTER the database object is destroyed and so we can safely release 
+  //            the session lock when it is no longer needed
+  auto sessionHandleCopy = session;
+  
+  // Delete the database object itself.
   delete this;
+
+  // Important: Manual unlock needed here to, because sessionHandleCopy would be destroyed first and may be the last handle to that session thus deleting it
+  //            together with the mutex this lock holds.
+  sessionLock.Unlock();
 }
 
 Session::Handle Database::GetSession() const {
