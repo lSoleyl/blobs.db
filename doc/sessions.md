@@ -41,3 +41,13 @@ A single session may be used by any number of threads. All access to [databases]
 The session handle itself may be used by multiple threads at once. Beware that the operations, which modify a session handle (`Reset()`,`operator=`,`~Handle()`) are not synchronized and MUST NOT be called from multiple threads on the SAME session handle without manual synchronization.
 
 A session handle may be safely copied into as many threads as needed and each copy can safely be modified within that thread.
+
+
+## The session's memory limit
+For each session a memory limit may be configured by calling `Session::SetMemoryLimit(size_t)` with the maximum number of bytes the session should store at any time across the blob caches of all [databases](databses.md) opened in this session. The default value `std::numeric_limits<size_t>::max()` doesn't impose any limits on the blob cache and allows for caching all blobs needed at the expense of a higher memory footprint of the application. 
+
+Setting a low memory limit will evict the least recently accessed blobs from the caches, which can result in the client needing to re-request a blob from the server that it could have otherwise read from cache. The memory limit trades memory efficiency for communication efficiency/performance.
+
+By setting the memory limit to `0` the caches can effectively be completely disabled. This has the effect the only the last accessed blob (exception: [multi blob reads](multi_blob_rw.md)) will be stored in the database cache at any point in time.
+
+The memory limit DOES NOT affect the [transaction](transactions.md)'s blob cache, which is a separate memory region that is used to keep track of all modified blobs that need to be transmitted to the server upon commit. The transaction cache is never limited in size and not subject ot eviction, as it would break the commit.

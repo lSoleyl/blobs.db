@@ -5,6 +5,7 @@
 namespace blobs::internal {
 
 class MemoryState {
+  friend class blobs::Session;
 public:
   using LruEntry = blobs::internal::BlobCache::CachedBlob::LruEntry;
 
@@ -82,6 +83,9 @@ private:
   } lru;
 
   size_t evictableMemory = 0;
+  
+  /** The session's memory limit. This limit can be dynamically changed by calling Session::SetMemoryLimit().
+   */
   size_t memoryLimit = std::numeric_limits<size_t>::max();
 };
 

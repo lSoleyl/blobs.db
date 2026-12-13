@@ -14,14 +14,6 @@ namespace internal {
   class MemoryState;
 }
 
-
-static_assert(!"Configure client memory limit here? It makes sense to configure a limit per session");
-static_assert(!"If the memory limit can only be set in Session::Create() then we could disable LRU management depending on the value...");
-static_assert(!"But how would then be the default session configured? In blobs::Configuration?");
-
-static_assert(!"The most convenient way would be to let the user just set the session memory limit on the session whenever...");
-static_assert(!"This would however make the optimizations that we can perform on the server impossible.");
-
 /** The session represents a client instance, inside the client. It allows one process to open multiple connections to the
  *  same database and operate in separate transactions. To the server this looks like multiple clients connecting from the same IP.
  * 
@@ -116,6 +108,19 @@ public:
       Session* session;
   };
 
+
+  /** Sets the session's total memory limit across all blob caches used by blobs::Database objects.
+   *  When exceeding this limit the least recently accessed blobs are evicted from the blob cache.
+   *  The default value is std::numeric_limits<size_t>::max(), which effectively disables blob eviction from cache
+   *  Setting too low values may negatively impact performance as blobs need to be re-requested from the database
+   *  server more frequently. 
+   *  Setting a value of 0 effectively disables the blob cache of all databases leaving only the last accessed blob
+   *  in the cache.
+   *  The session's cache size limit may be changed at any time.
+   * 
+   * @param limit the session's new memory limit in bytes
+   */
+  BLOBS_EXPORT void SetMemoryLimit(size_t limit);
 
 
   /** Internally used method to acquire the session's lock for cross thread synchronization

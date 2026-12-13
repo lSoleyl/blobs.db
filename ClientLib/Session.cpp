@@ -117,6 +117,11 @@ Session::Handle Session::Create() {
   return Handle(new Session);
 }
 
+void Session::SetMemoryLimit(size_t limit) {
+  auto lock = Lock();
+  state->memory.memoryLimit = limit;
+}
+
 Session::LockHandle Session::Lock() {
   return LockHandle(this);
 }
