@@ -1,6 +1,7 @@
 .vs/
 Int/
 Out/
+dist/*.zip
 *.dia~
 *.vcxproj.user
 Server/doctest/repo/
