@@ -291,6 +291,10 @@ int main() {
 
   try {
     blobs::Initialize();
+    
+    // Client memory usage can be reduced drastically by setting this
+    //blobs::Session::GetGlobalSession()->SetMemoryLimit(0);
+
     config.db = blobs::Database::Open("localhost/test_server_lru.db", blobs::Database::OpenMode::CreateAlways);
 
     // Now since we are testing the server's LRU cache, we don't want sticky locks to result in skipping the database access

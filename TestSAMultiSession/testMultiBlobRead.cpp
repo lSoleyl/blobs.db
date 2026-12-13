@@ -64,6 +64,28 @@ TEST_CASE("Test basic write/read multiple blobs") {
       CHECK(request[4].GetStringView() == "004");
     }
   });
+
+
+  // Test requesting the same blob more than once
+  auto requestPtr = MultiBlobRequest::Create(5);
+  auto& request = *requestPtr;
+  request[0].Set(0, 0, 0);
+  request[1].Set(0, 0, 1);
+  request[2].Set(0, 0, 2);
+  request[3].Set(0, 0, 1);
+  request[4].Set(0, 0, 3);
+  REQUIRE_THROWS_AS_MESSAGE(db->ReadBlobs(request), blobs::Exception, "Requesting the same blob more than once should throw");
+
+
+  // Same when writing
+  request[0].SetString("A");
+  request[1].SetString("B");
+  request[2].SetString("C");
+  request[3].SetString("D");
+  request[4].SetString("E");
+  REQUIRE_THROWS_AS_MESSAGE(db->WriteBlobs(request), blobs::Exception, "Writing twice to the same location in the same operation should throw");
+
+
 }
 
 // This test makes sure that a multi-blob read atomically acquires all locks at once and not one after another,

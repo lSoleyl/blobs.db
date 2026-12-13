@@ -81,7 +81,7 @@ One thing that results form these requirements is that the database requires no 
 One core idea was to create a cooperative protocol between client and server where the client will hold all the transaction state locally and cache reads and remember writes and only during commit everything will be sent to the server. This means that the server (the single bottleneck) is not burdened with keeping track of every client's transaction state. This also makes transaction aborts very cheap as the client just has to discard all locally saved write operations. This additionally lends itself into the idea of [sticky locks](doc/locks.md), which are locks that can be preserved across transactions and reduce client/server communication basically to zero (for single client use-cases) because the client already knows the current state of the blobs it has already read in the previous transaction.
 
 ## Current limitations
-blobs.db is still in a very early stage of development and before considering to integrate it into a live system be aware of the following limitations at the moment (most of them should be fixed in the future):
+blobs.db is still in a stage of development and before considering to integrate it into a live system be aware of the following limitations at the moment (most of them should be fixed in the future):
 
  * Only available for x64
  * Not available on Linux systems
@@ -90,11 +90,8 @@ blobs.db is still in a very early stage of development and before considering to
  * No transport encryption between client and server
  * Blobs are limited to ~4GB in size (see `blobs/Config.hpp`)
  * Server logic is single threaded and blocks on database file IO
- * Client cache are only cleared when closing a database. No LRU mechanism to evict rarely used blobs from memory is implemented.
 
 ## Planned features
-  * Client-Cache memory management (remove rarely accessed blobs)
-  * Server database memory management (unload rarely accessed blobs,clusters,segemnts if memory is restricted)
   * Add `CreateClusterAt()`/`CreateSegmentAt()` with a given cluster/segment id
   * Tool to perform a live copy of the database based on MVCC
   * Add cmake support

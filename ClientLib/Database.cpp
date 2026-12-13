@@ -582,6 +582,7 @@ void Database::WriteBlobs(MultiBlobRequest& blobs) {
   }
 
   // First validate the blob locations and blob data size limit before performing any expensive operations
+  std::unordered_set<BlobLocation> requestedLocations;
   for (auto& entry : blobs) {
     if (entry.segment > constants::MaxSegmentId) {
       throw Exception("Invalid segment id");
@@ -597,6 +598,12 @@ void Database::WriteBlobs(MultiBlobRequest& blobs) {
 
     if (entry.size > constants::MaxBlobSize) {
       throw exception::BlobTooLarge(entry.size);
+    }
+
+    if (!requestedLocations.insert(BlobLocation(entry.segment, entry.cluster, entry.blob)).second) {
+      // We don't allow multiple different writes into the same blob location in one write operation.
+      // That doesn't make sense and is probably a semantic error on the application side.
+      throw Exception("Duplicate blob write location");
     }
   }
 
