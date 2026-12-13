@@ -54,16 +54,21 @@ BlobCache::~BlobCache() {
 
 
 BlobCache::CachedBlob* BlobCache::Get(const BlobLocation& location) {
-  static_assert(!"LRU touch here? When is this being called"); // in UpdateTxnIdForHeldLocks... where else?
-
+  assert(session.OwnsLock());
   auto pos = cache.find(location);
-  return (pos != cache.end()) ? &pos->second : nullptr;
+  if (pos != cache.end()) {
+    // Move the requested blob to the head of the LRU list.
+    session.Memory().Touch(pos->second.lru);
+    return &pos->second;
+  }
+
+  return nullptr;
 }
 
 void BlobCache::Update(const BlobLocation& location, std::vector<uint8_t> data, commit_id lastUpdated, uint64_t transactionId) {
   assert(session.OwnsLock()); // No cache update without a session lock!
 
-  auto [pos, newEntry] = cache.emplace(location);
+  auto [pos, newEntry] = cache.emplace(location, CachedBlob{});
   auto& cachedBlob = pos->second;
 
   size_t previousSize = cachedBlob.data.capacity();
@@ -103,14 +108,21 @@ BlobCache::CachedBlob& BlobCache::Set(const BlobLocation& location, const void* 
   assert(session.OwnsLock()); // no cache access without a session lock
 
 
-  auto [pos, newEntry] = cache.emplace(location);
+  auto [pos, newEntry] = cache.emplace(location, CachedBlob{});
   auto& cachedBlob = pos->second;
+
+  size_t previousSize = cachedBlob.data.capacity();
   cachedBlob.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
   cachedBlob.lastUpdated = lastUpdated;
   cachedBlob.transactionId = transactionId;
 
   if (newEntry) {
+    // A new blob -> enter into session's LRU list
     RegisterCachedBlobToLRU(cachedBlob, location);
+  } else {
+    // An already existing blob -> move to head and update the memory capacity
+    auto memoryDelta = static_cast<int64_t>(cachedBlob.data.capacity()) - static_cast<int64_t>(previousSize);
+    session.Memory().Touch(cachedBlob.lru, memoryDelta);
   }
 
   return cachedBlob;

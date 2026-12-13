@@ -4,9 +4,11 @@
 #include <blobs/Session.hpp>
 #include <common/BlobLocation.hpp>
 #include <internal/HeldLocks.hpp>
-#include <internal/MemoryState.hpp>
+
+
 
 namespace blobs::internal {
+class MemoryState;
   
 /** The blob lookup cache used by every database to store recently touched blobs to avoid
  *  unnecessary database communication if the blob has already been read this transaction.
@@ -60,12 +62,16 @@ public:
 
 
   /** Read a cached blob from the cache or return nullptr if no blob is cached
+   *  The cached blob is moved to the head of the cache LRU list by this operation
    */
   CachedBlob* Get(const BlobLocation& location);
 
   /** Update stored blob with the specified data and commit id. This is used during transaction commit
    *  to transfer the data written to the blob from the transaction's cache into the database's blob cache 
    *  to avoid re-requesting the just written blob on the next transaction from the server.
+   *  The passed data vector is MOVED into the cached blob.
+   * 
+   *  The cached blob is moved to the head of the cache LRU list by this operation
    */
   void Update(const BlobLocation& location, std::vector<uint8_t> data, commit_id lastUpdated, uint64_t transactionId);
 
@@ -77,7 +83,8 @@ public:
   void UpdateTxnIdForHeldLocks(const internal::HeldLocks& locks, uint64_t transactionId);
 
 
-  /** Store/Update blob data in the cache and return a reference to the stored blob
+  /** Store/Update blob data in the cache and return a reference to the stored blob. The passed data is COPIED into the cached blob entry.
+   *  The cached blob is moved to the head of the cache LRU list by this operation
    */
   CachedBlob& Set(const BlobLocation& location, const void* data, blob_size size, commit_id lastUpdated, uint64_t transactionId);
 

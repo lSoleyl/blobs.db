@@ -83,17 +83,73 @@ void MemoryState::Touch(LruEntry& entry, int64_t sizeChange) {
   evictableMemory += sizeChange;
 }
 
+MemoryState::ProtectionMarker::ProtectionMarker() : memory(nullptr) {}
+MemoryState::ProtectionMarker::ProtectionMarker(MemoryState& memory) : memory(&memory) {}
+
+MemoryState::ProtectionMarker::~ProtectionMarker() {
+  if (memory) {
+    memory->Unprotect();
+  }
+}
+
+MemoryState::ProtectionMarker::ProtectionMarker(ProtectionMarker&& other) : memory(other.memory) {
+  other.memory = nullptr;
+}
+
+MemoryState::ProtectionMarker& MemoryState::ProtectionMarker::operator=(ProtectionMarker&& other) {
+  std::swap(memory, other.memory);
+  return *this;
+}
+
+MemoryState::ProtectionMarker::operator bool() const {
+  return memory != nullptr;
+}
+
+
+MemoryState::ProtectionMarker MemoryState::ProtectCurrentHead() {
+  assert(!lru.protect);
+  lru.protect = lru.head;
+  return ProtectionMarker(*this);
+}
+
+void MemoryState::Unprotect() {
+  lru.protect = nullptr;
+}
+
+
+
 
 void MemoryState::MakeSpace(size_t size) {
-  static_assert(!"check for the multi blob marker here too (to ensure all returned blobs of a multi blob request stay cached)");
-
-  while (evictableMemory + size > memoryLimit && evictableMemory) {
+  while (ShouldEvictTail(size)) {
     // Entering the new element would exceed the memory limit and we have memory to evict
     assert(lru.tail); // having evictable memory implies that we have at least one element in the LRU list
     
     // Evict the tail (this will deregister this entry from the LRU and delete the cached blob itself)
     lru.tail->Evict(*this);
   }
+}
+
+
+bool MemoryState::ShouldEvictTail(size_t size) const {
+  if (evictableMemory + size <= memoryLimit) {
+    // The memory limit is not reached by adding the new element
+    return false;
+  }
+
+  if (!evictableMemory) {
+    // The LRU list is already empty, there is nothing to evict
+    // This state can be reached if the memory limit is set to 0
+    return false;
+  }
+
+  if (lru.tail == lru.protect) {
+    // The current LRU tail is now the head element that was marked with ProtectCurrentHead()
+    // We must stop evicting here, otherwise multi blob requests will not work
+    // This should only happen with very small memory limit values
+    return false;
+  }
+
+  return true;
 }
 
 

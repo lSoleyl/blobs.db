@@ -14,6 +14,14 @@ namespace internal {
   class MemoryState;
 }
 
+
+static_assert(!"Configure client memory limit here? It makes sense to configure a limit per session");
+static_assert(!"If the memory limit can only be set in Session::Create() then we could disable LRU management depending on the value...");
+static_assert(!"But how would then be the default session configured? In blobs::Configuration?");
+
+static_assert(!"The most convenient way would be to let the user just set the session memory limit on the session whenever...");
+static_assert(!"This would however make the optimizations that we can perform on the server impossible.");
+
 /** The session represents a client instance, inside the client. It allows one process to open multiple connections to the
  *  same database and operate in separate transactions. To the server this looks like multiple clients connecting from the same IP.
  * 
@@ -49,6 +57,7 @@ public:
     
     explicit operator bool() const { return session != nullptr; }
     Session* operator->() const { return session; }
+    Session& operator*() const { return *session; }
 
     /** Resets the handle to an empty handle releasing the session pointer.
      *  Warning: This method is not thread safe and must not be called from multiple threads on the same handle simultaneously

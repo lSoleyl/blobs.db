@@ -46,7 +46,7 @@ namespace server { class Configuration; }
  */
 class Configuration {
 public:
-  /** Use this static instance getter to retireve a Configuration instance that may be passed to blobs::initialize()
+  /** Use this static instance getter to retrieve a Configuration instance that may be passed to blobs::initialize()
    */
   BLOBS_EXPORT static Configuration& Get();
 

@@ -6,9 +6,7 @@ namespace blobs::internal {
 
 class MemoryState {
 public:
-  using LruEntry = BlobCache::CachedBlob::LruEntry;
-
-  static_assert(!"Memory limit");
+  using LruEntry = blobs::internal::BlobCache::CachedBlob::LruEntry;
 
   /** Registers a new entry to the LRU list and puts enters it as new head
    * 
@@ -32,15 +30,55 @@ public:
    */
   void Touch(LruEntry& entry, int64_t sizeChange = 0);
 
+
+  /** An RAII structure returned by ProtectCurrentHead() that will call Unprotect() in its destructor
+   */
+  class ProtectionMarker {
+    friend class MemoryState;
+  public:
+    ProtectionMarker();
+    ~ProtectionMarker();
+    ProtectionMarker(ProtectionMarker&& other);
+    ProtectionMarker& operator=(ProtectionMarker&& other);
+
+    /** Returns true if the marker will call unprotect and false if this is a default contructed marker
+     */
+    explicit operator bool() const;
+
+  private:
+    ProtectionMarker(MemoryState& memory);
+    MemoryState* memory;
+  };
+
+
+
+  /** Mark the current LRU head as protected from LRU eviction. LRU eviction will only evict entries up the current head.
+   *  These calls MUST NOT be nested, because a previous protection marker is simply overwritten.
+   */
+  ProtectionMarker ProtectCurrentHead();
+
+
 private:
+  /** Unmarks the currently protected element as protected.
+   */
+  void Unprotect();
+
   /** Called in register to evict the least recently used entries to make enough space for
    *  a new entry of the given size.
    */
   void MakeSpace(size_t size);
 
+  /** Returns true if the LRU list's tail should be evicted when registering a new entry of the given size.
+   */
+  bool ShouldEvictTail(size_t size) const;
+
   struct Lru {
     LruEntry* head = nullptr;
     LruEntry* tail = nullptr;
+
+    /** ProtectHead() will write the current head in here to prevent it from getting evicted by LRU eviction
+     */
+    LruEntry* protect = nullptr;
   } lru;
 
   size_t evictableMemory = 0;

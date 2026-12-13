@@ -12,20 +12,17 @@
 #include <common/BlobLocation.hpp>
 #include <common/Encoding.hpp>
 #include <internal/BlobCache.hpp>
+#include <internal/MemoryState.hpp>
 
 #include <charconv>
 #include <algorithm>
+#include <unordered_set>
 
 namespace blobs {
-static_assert(!"Define LRU head, lru tail... and update the doubly linked list when touching blobs");
-static_assert(!"How do I make sure that I don't throw out a blob that is still needed? Can I mark them somehow?...maybe with a txn id");
-static_assert(!"A per database LRU cache would be easiest to implement (removing entries is easier), but it is less useful than a global one");
-
-
 
 
 Database::Database(const Session::Handle& session, std::string name, database_id id, connection_id connectionId, bool useMVCC) : name(std::move(name)), id(id), connectionId(connectionId), 
-  cache(new internal::BlobCache), session(session), useStickyLocks(session->Transactions().useStickyLocks), lockTimeoutMs(session->Transactions().lockTimeoutMs) 
+  cache(new internal::BlobCache(*session)), session(session), useStickyLocks(session->Transactions().useStickyLocks), lockTimeoutMs(session->Transactions().lockTimeoutMs)
 {
   assert(session->OwnsLock());
   session->Databases(connectionId).openedDatabases.emplace(id, this);
@@ -355,12 +352,10 @@ void Database::ReadBlobs(MultiBlobRequest& blobs, Lock lock) {
     throw Exception("Too many blobs requested at once");
   }
 
-  FIXME(
-    "We should probably check for duplicate locations here as requesting the same blob twice would lead to us"
-    " writing the blob into cache twice and invalidating the first returned memory reference."
-  )
+  
 
-  // First validate that all specified blobs are valid
+  // First validate that all specified blobs are valid and we have no duplicate blobs
+  std::unordered_set<BlobLocation> requestedLocations;
   for (auto& entry : blobs) {
     if (entry.segment > constants::MaxSegmentId) {
       throw Exception("Invalid segment id");
@@ -373,11 +368,19 @@ void Database::ReadBlobs(MultiBlobRequest& blobs, Lock lock) {
     if (entry.blob > constants::MaxBlobId) {
       throw Exception("Invalid blob id");
     }
+
+    if (!requestedLocations.insert(BlobLocation(entry.segment, entry.cluster, entry.blob)).second) {
+      // Duplicate blobs are not allowed, because we would update the blob cache twice thus invalidating the first memory reference
+      // to that blob in the cache. Also it could cause access to deleted memory if the blob used as lru marker is requested later again.
+      // It would move that blob to the head of the LRU list thus leaving all previously read/updated entries unprotected from LRU eviction (if memoryLimit is very small).
+      throw Exception("Duplicate blob requested");
+    }
   }
 
   auto sessionLock = session->Lock();
   auto transaction = (lock != Lock::None) ? &GetTransaction() : nullptr; // We don't need a transaction when performing a dirty read
-
+  
+  
   if (lock == Lock::Write && IsMVCC()) {
     // Cannot set write locks in MVCC - we can catch this logic error in the client to avoid the 
     // bothering the server with this faulty request.
@@ -386,6 +389,12 @@ void Database::ReadBlobs(MultiBlobRequest& blobs, Lock lock) {
 
   // Clear the blob cache before starting to not accumulate more and more data there when performing multiple reads with the same object.
   blobs.ClearCache();
+
+  // Create a marker that we will set to mark the current LRU cache head after reading the first blob from cache to avoid
+  // evicting blobs from cache that we need to satisfy this multi blob read.
+  auto& memory = session->Memory();
+  internal::MemoryState::ProtectionMarker lruMarker;
+
 
   // Now check, which blobs we can load from transaction state/database cache and which must be requested from the server
   
@@ -427,6 +436,12 @@ void Database::ReadBlobs(MultiBlobRequest& blobs, Lock lock) {
         auto cachedData = cachedBlob->Data();
         entry.data = cachedData.first;
         entry.size = cachedData.second;
+
+        if (!lruMarker) {
+          // Mark the first such blob we can serve directly from cache as protected form LRU eviction to avoid
+          // evicting this blob from cache in case the client is run with a very small cache size
+          lruMarker = memory.ProtectCurrentHead();
+        }
         continue;
       }
     }
@@ -485,6 +500,14 @@ void Database::ReadBlobs(MultiBlobRequest& blobs, Lock lock) {
           if (blobData.commitId != requestedBlob.address.cacheCommitId) {
             // Server has responded with a newer version of the blob, or we don't have it in our cache yet
             requestedBlob.cachedBlob = &cache->Set(requestedBlob.address, responsePos.GetData(), blobData.blobSize, blobData.commitId, transaction->id);
+            if (!lruMarker) {
+              // We didn't read a single blob from cache and we just copied the first blob into the blob cache.
+              // We must mark this new LRU head as protected for the duration of the multi blob request processing to 
+              // handle the case where the lru memory limit is chosen so small that not all returned blobs would fit into the
+              // blob cache and eviction would be attempted. This protection marker will protect the first element we need from being 
+              // evicted thus protecting the all other returned blobs from being evicted.
+              lruMarker = memory.ProtectCurrentHead();
+            }
           }
           
           // In any case we have acquired the requested lock now and we can return the blob contents from the cached blob
