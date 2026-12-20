@@ -80,7 +80,10 @@ Database* Database::Open(const Session::Handle& session, const char* hostNameDat
   static_assert(static_cast<int>(OpenMode::OpenFailIfNotExist) == static_cast<int>(network::message::DatabaseOpen::OpenMode::OpenFailIfNotExist));
   static_assert(static_cast<int>(OpenMode::CreateFailIfExist) == static_cast<int>(network::message::DatabaseOpen::OpenMode::CreateFailIfExist));
   static_assert(static_cast<int>(OpenMode::CreateAlways) == static_cast<int>(network::message::DatabaseOpen::OpenMode::CreateAlways));
-
+  static_assert(static_cast<int>(OpenMode::CreateIfNotExistExclusive) == static_cast<int>(network::message::DatabaseOpen::OpenMode::CreateIfNotExistExclusive));
+  static_assert(static_cast<int>(OpenMode::OpenFailIfNotExistExclusive) == static_cast<int>(network::message::DatabaseOpen::OpenMode::OpenFailIfNotExistExclusive));
+  static_assert(static_cast<int>(OpenMode::CreateFailIfExistExclusive) == static_cast<int>(network::message::DatabaseOpen::OpenMode::CreateFailIfExistExclusive));
+  static_assert(static_cast<int>(OpenMode::CreateAlwaysExclusive) == static_cast<int>(network::message::DatabaseOpen::OpenMode::CreateAlwaysExclusive));
 
 
   std::string_view hostName(hostNameData, hostNameLen);
@@ -127,6 +130,12 @@ Database* Database::Open(const Session::Handle& session, const char* hostNameDat
 
     case network::message::DatabaseOpenResponse::Result::CANNOT_OVERWRITE_OPEN_DATABASE:
       throw exception::OverwriteOpenedDatabase(std::string(databaseName));
+
+    case network::message::DatabaseOpenResponse::Result::CANNOT_OPEN_FOR_EXCLUSIVE_ACCESS:
+      throw exception::CannotOpenForExclusiveAccess(std::string(databaseName));
+
+    case network::message::DatabaseOpenResponse::Result::DATABASE_OPENED_WITH_EXCLUSIVE_ACCESS:
+      throw exception::DbOpenedWithExclusiveAccess(std::string(databaseName));
   }
   
   assert(false); // unhandled result type

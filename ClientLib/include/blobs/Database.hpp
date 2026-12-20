@@ -54,22 +54,49 @@ public:
   /** This enumeration can be passed to Database::Open() to control how the database is opened
    */
   enum class OpenMode {
-    /** Open database and create the database if it doesn't exist yet (default)
+    /** Open database and create the database if it doesn't exist yet (default).
      */
     CreateIfNotExist,
 
-    /** Try to open the database and throw an exception if the database does not exist yet
+    /** Try to open the database and throw an exception if the database does not exist yet.
      */
     OpenFailIfNotExist,
 
-    /** Create a new database. Throws an exception if the database already exists
+    /** Create a new database. Throws an exception if the database already exists.
      */
     CreateFailIfExist,
 
     /** Always creates a new database. An existing database is overwritten with an empty database (WARNING: potential data loss!).
      *  This operation will fail if this database is currently opened by any other client.
      */
-    CreateAlways
+    CreateAlways,
+
+    /** Open database and create the database if it doesn't exist yet for exclusive access.
+     *  This operation will fail if the database if opened by another client.
+     *  If this operation succeeds, other clients will be prevented from opening this database for as long 
+     *  until this client closes the database.
+     */
+    CreateIfNotExistExclusive,
+
+    /** Try to open the database for exclusive access and throw an exception if the database does not exist yet.
+     *  This operation will fail if the database if opened by another client.
+     *  If this operation succeeds, other clients will be prevented from opening this database for as long 
+     *  until this client closes the database.
+     */
+    OpenFailIfNotExistExclusive,
+
+    /** Create a new database and open for exclusive access. Throws an exception if the database already exists.
+     *  If this operation succeeds, other clients will be prevented from opening this database for as long 
+     *  until this client closes the database.
+     */
+    CreateFailIfExistExclusive,
+
+    /** Always creates a new database and opens it for exclusive access. An existing database is overwritten with an empty database (WARNING: potential data loss!).
+     *  This operation will fail if this database is currently opened by any other client.
+     *  If this operation succeeds, other clients will be prevented from opening this database for as long 
+     *  until this client closes the database.
+     */
+    CreateAlwaysExclusive,
   };
 
 

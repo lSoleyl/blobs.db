@@ -531,7 +531,7 @@ private:
    */
   std::shared_ptr<Snapshot> mvccSnapshot;
 
-
+  bool exclusiveOpen; // true if the database is currently opened for exclusive access by a single client. Other clients have to wait until that client closes the database.
   bool fileDatabase; // true if the database is a file database (in contrast to a pure in-memory database)
   FileBackend file;
   file::Database fileHeader; // The current database file header (this is stored here to avoid having to read it to update the database) - the header state is undefined for in memory databases

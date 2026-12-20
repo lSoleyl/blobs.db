@@ -3,6 +3,14 @@
 using namespace blobs;
 using namespace std::chrono_literals;
 
+namespace {
+  struct PushCloseDelay {
+    PushCloseDelay(std::chrono::milliseconds newDelay) { oldDelay = standalone::SetDatabaseCloseDelay(newDelay); }
+    ~PushCloseDelay() { standalone::SetDatabaseCloseDelay(oldDelay); }
+    std::chrono::milliseconds oldDelay;
+  };
+}
+
 
 
 TEST_CASE("Open same database in two sessions in one thread") {
@@ -136,14 +144,7 @@ TEST_CASE("Test open 2 databases in single session") {
 TEST_CASE("Test CreateAlways with close delay") {
   auto connStr = "localhost/mem:testCreateAlwaysCloseDelay";
   auto session = Session::Create();
-
-  struct PushCloseDelay {
-    PushCloseDelay(std::chrono::milliseconds newDelay) { oldDelay = standalone::SetDatabaseCloseDelay(newDelay); }
-    ~PushCloseDelay() { standalone::SetDatabaseCloseDelay(oldDelay); }
-    std::chrono::milliseconds oldDelay;
-  };
   
-
   {
     PushCloseDelay pushedDelay(5ms); // 5ms should be enough to reproduce it
 
@@ -160,4 +161,88 @@ TEST_CASE("Test CreateAlways with close delay") {
   // Now wait for 10ms to let the close delay trigger.
   // Because the debug build sets the 0xdd debug pattern, the access violation may only be detectable in Release builds
   std::this_thread::sleep_for(10ms);
+}
+
+
+/** Test case to make sure the exclusive database open modes are handled correctly
+ */ 
+TEST_CASE("Test exclusive open mode without close delay") {
+  auto connStr = "localhost/mem:testExclusiveOpen";
+  auto sessionA = Session::Create();
+  auto sessionB = Session::Create();
+
+
+  // Session A will open the database in exclusive mode
+  database_ptr dbA(Database::Open(sessionA, connStr, Database::OpenMode::CreateIfNotExistExclusive));
+
+  // Now neither a regular open, nor an exclusive open will succeed on session B
+  database_ptr dbB;
+  REQUIRE_THROWS_AS_MESSAGE(dbB.reset(Database::Open(sessionB, connStr)), exception::DbOpenedWithExclusiveAccess, "Opening db in regular mode after it is opened in exclusive mode should fail");
+  REQUIRE_THROWS_AS_MESSAGE(dbB.reset(Database::Open(sessionB, connStr, Database::OpenMode::CreateIfNotExistExclusive)), exception::DbOpenedWithExclusiveAccess, "Opening db in exclusive mode after it is opened in exclusive mode should fail");
+
+  dbA.reset(); // close the database
+
+  // Now opening the database in regular mode should not fail on the second session
+  REQUIRE_NOTHROW_MESSAGE(dbB.reset(Database::Open(sessionB, connStr)), "Opening db in regular mode after closing it in exclusive mode should not fail");
+
+
+  // Now while B is opened in regular mode, opening the database for exclusive mode must fail on A
+  REQUIRE_THROWS_AS_MESSAGE(dbA.reset(Database::Open(sessionA, connStr, Database::OpenMode::CreateIfNotExistExclusive)), exception::CannotOpenForExclusiveAccess,
+    "Opening the database for exclusive access should fail while it is already opened for regular access");
+
+  // But opening it in regular mode should not fail (i.e. the database should not accidentially keep the exclusive flag)
+  REQUIRE_NOTHROW_MESSAGE(dbA.reset(Database::Open(sessionA, connStr)), "Opening db in regular mode while another client opens it in regular mode should not fail");
+
+  // Fully close the database again
+  dbA.reset();
+  dbB.reset();
+
+  // Make sure, we can re-open a database in exclusive mode after it has been opened in regular mode
+  REQUIRE_NOTHROW_MESSAGE(dbA.reset(Database::Open(sessionA, connStr, Database::OpenMode::CreateIfNotExistExclusive)), "Opening db in exclusive mode after closing it in regular mode should not fail");
+
+  // Validate that it really has been opened in exclusive mode
+  REQUIRE_THROWS_AS_MESSAGE(dbB.reset(Database::Open(sessionB, connStr)), exception::DbOpenedWithExclusiveAccess, "Opening db in regular mode after it is opened in exclusive mode should fail");
+}
+
+
+/** Test case to make sure the exclusive database open modes are handled correctly with close delay > 0
+ */
+TEST_CASE("Test exclusive open mode with close delay") {
+  auto connStr = "localhost/mem:testExclusiveOpenWithCloseDelay";
+  auto sessionA = Session::Create();
+  auto sessionB = Session::Create();
+
+  PushCloseDelay closeDelay(5ms); // any value > 0 should be enough as long as this thread isn't interrupted for too long
+
+
+  // Session A will open the database in exclusive mode
+  database_ptr dbA(Database::Open(sessionA, connStr, Database::OpenMode::CreateIfNotExistExclusive));
+
+  // Now neither a regular open, nor an exclusive open will succeed on session B
+  database_ptr dbB;
+  REQUIRE_THROWS_AS_MESSAGE(dbB.reset(Database::Open(sessionB, connStr)), exception::DbOpenedWithExclusiveAccess, "Opening db in regular mode after it is opened in exclusive mode should fail");
+  REQUIRE_THROWS_AS_MESSAGE(dbB.reset(Database::Open(sessionB, connStr, Database::OpenMode::CreateIfNotExistExclusive)), exception::DbOpenedWithExclusiveAccess, "Opening db in exclusive mode after it is opened in exclusive mode should fail");
+
+  
+  dbA.reset(); // close the database
+
+  // Now re-opening the database in regular mode (within the close delay) should not fail on the second session (pass OpenFailIfNotExists to make sure the database is re-opened)
+  REQUIRE_NOTHROW_MESSAGE(dbB.reset(Database::Open(sessionB, connStr, Database::OpenMode::OpenFailIfNotExist)), "Re-Opening db in regular mode after closing it in exclusive mode should not fail");
+
+  // Now while B is opened in regular mode, opening the database for exclusive mode must fail on A
+  REQUIRE_THROWS_AS_MESSAGE(dbA.reset(Database::Open(sessionA, connStr, Database::OpenMode::OpenFailIfNotExistExclusive)), exception::CannotOpenForExclusiveAccess,
+    "Opening the database for exclusive access should fail while it is already opened for regular access");
+
+  // But opening it in regular mode should not fail (i.e. the database should not accidentially keep the exclusive flag)
+  REQUIRE_NOTHROW_MESSAGE(dbA.reset(Database::Open(sessionA, connStr, Database::OpenMode::OpenFailIfNotExist)), "Opening db in regular mode while another client opens it in regular mode should not fail");
+
+  // Fully close the database again
+  dbA.reset();
+  dbB.reset();
+
+  // Make sure, we can re-open a database in exclusive mode after it has been opened in regular mode (pass OpenFailIfNotExists to make sure the database is re-opened)
+  REQUIRE_NOTHROW_MESSAGE(dbA.reset(Database::Open(sessionA, connStr, Database::OpenMode::OpenFailIfNotExistExclusive)), "Re-Opening db in exclusive mode after closing it in regular mode should not fail");
+
+  // Validate that it really has been opened in exclusive mode
+  REQUIRE_THROWS_AS_MESSAGE(dbB.reset(Database::Open(sessionB, connStr)), exception::DbOpenedWithExclusiveAccess, "Opening db in regular mode after it is opened in exclusive mode should fail");
 }

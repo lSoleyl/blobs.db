@@ -17,7 +17,7 @@ namespace server {
 
 std::vector<std::shared_ptr<Database>> Database::databases;
 
-Database::Database(std::string name) : name(std::move(name)), useCount(0), mvccUseCount(0), stickyLockHandler(*this) {
+Database::Database(std::string name) : name(std::move(name)), useCount(0), mvccUseCount(0), stickyLockHandler(*this), exclusiveOpen(false) {
   // In-Memory databases start with "mem:" prefix and are always loaded
   fileDatabase = !this->name._Starts_with("mem:");
 }
@@ -36,6 +36,8 @@ Database::OpenResultStruct::operator bool() const {
 }
 
 Database::OpenResultStruct Database::Open(std::string_view databaseName, OpenMode openMode) {
+  auto [baseOpenMode, openExclusive] = network::message::DatabaseOpen::GetStructuredOpenMode(openMode);
+
   // Check whether database was already opened
 
   std::string resolvedDbPath;
@@ -65,7 +67,7 @@ Database::OpenResultStruct Database::Open(std::string_view databaseName, OpenMod
 
   // Handle simple open mode error conditions where database creation is not possible
   if (database) {
-    if (openMode == OpenMode::CreateAlways) {
+    if (baseOpenMode == OpenMode::CreateAlways) {
       if (database->useCount > 0) {
         // Cannot re-create a database that is in active use
         return OpenResult::CANNOT_OVERWRITE_OPEN_DATABASE;
@@ -75,16 +77,31 @@ Database::OpenResultStruct Database::Open(std::string_view databaseName, OpenMod
         database->Close();
         database = nullptr;
       }
-    } else if (openMode == OpenMode::CreateFailIfExist) {
+    } else if (baseOpenMode == OpenMode::CreateFailIfExist) {
       // Database already exists -> fail
       return OpenResult::DATABASE_ALREADY_EXISTS;
     }
   }
 
 
+  // Handle exclusive open modes
+  if (database) {
+    if (database->exclusiveOpen) {
+      // Already opened with exclusive access by another client
+      return OpenResult::DATABASE_OPENED_WITH_EXCLUSIVE_ACCESS;
+    }
+
+    if (openExclusive && database->useCount > 0) {
+      // An existing database can only be opened for exclusive access if it isn't opened by
+      // any other client (i.e. during the close delay)
+      return OpenResult::CANNOT_OPEN_FOR_EXCLUSIVE_ACCESS;
+    }
+  }
+
+
   auto openResult = OpenResult::SUCCESS;
   if (!database) {
-    if (memoryDatabase && openMode == OpenMode::OpenFailIfNotExist) {
+    if (memoryDatabase && baseOpenMode == OpenMode::OpenFailIfNotExist) {
       // Attempt to open a not opened memory database -> fail
       return OpenResult::DATABASE_DOES_NOT_EXIST;
     }
@@ -96,7 +113,7 @@ Database::OpenResultStruct Database::Open(std::string_view databaseName, OpenMod
     // The newly created database may already be fully loaded in case of an in-memory database
 
     // Load the database from file or memry
-    openResult = database->fileDatabase ? database->LoadFromFile(openMode) : database->InitializeInMemory();
+    openResult = database->fileDatabase ? database->LoadFromFile(baseOpenMode) : database->InitializeInMemory();
   }
 
   if (openResult != OpenResult::SUCCESS) {
@@ -107,6 +124,11 @@ Database::OpenResultStruct Database::Open(std::string_view databaseName, OpenMod
    
   // One more client is using this database
   ++database->useCount;
+
+  // Mark as opened exclusively by this client (no other client may open this database for as long as this client has it opened)
+  if (openExclusive) {
+    database->exclusiveOpen = true;
+  }
 
   // Database sucessfully opened -> return it
   return database;
@@ -122,6 +144,9 @@ void Database::Release() {
       // scheduling and running the close task
       auto closeTimePoint = std::chrono::steady_clock::now() + closeDelay;
       delayedCloseAt = closeTimePoint;
+
+      // Release exclusive access so that another client may open the database before the close delay runs out
+      exclusiveOpen = false;
 
       // Take a weak_ptr for the database to skip the Close if the database has been deleted in the mean time (see Database::Open() CreateAlways case)
       auto weakThis = weak_from_this();

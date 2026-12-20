@@ -7,7 +7,7 @@ The idea is that the client application is able to open [databases](databses.md)
 
 The integrated server supports the same features as the full `blobs_server.exe` with the only exception being that only one process can connect to that server. This client process can however use multiple [sessions](sessions.md) to connect to the internal server thus having multiple clients accessing the same internal server (which can of course also lead to locking conflicts between them).
 
-Just like the `blobs_server.exe` the integrated server will open all database files in exclusive write mode to prevent multiple servers from accidentially opening the same database. This also means that multiple clients with integrated servers can run on the same machine without affecting each other as long as they operate on different databses.
+Just like the `blobs_server.exe` the integrated server will open all database files in exclusive write mode to prevent multiple servers from accidentially opening the same database. This also means that multiple clients with integrated servers can run on the same machine without affecting each other as long as they operate on different databases.
 
 ## Sample client code
 ```cpp

@@ -12,7 +12,6 @@ namespace blobs::server {
 
 /** This class as a thread, which will be used to schedule Scheduler::Tasks at 
  *  specified times to the IOCompletionPort this scheduler is bound to.
- *  The tasks will be converted into 
  */
 class Scheduler {
 public:

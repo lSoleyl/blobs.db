@@ -8,31 +8,33 @@
 namespace blobs {
 
 enum class ExceptionCode {
-  Generic,                // Generic error
-  DbAlreadyOpen,          // Attempt to open a already opened database a second time without closing it first
-  DbCloseDuringTxn,       // Attempt to close a databse while a transaction is active
-  DbNotOpen,              // Attempt to close a database, which wasn't opened or was already closed
-  TooManyDbsOpen,         // Attempt to open a database, but the client has already too many databases opened
-  DbDoesNotExist,         // Attempt to open a database with OpenMode::OpenFailIfNotExist and the database does not exist yet
-  DbAlreadyExists,        // Attempt to open a database with OpenMode::CreateFailIfExist and the database already exists
-  OverwriteOpenedDatabase,// Attempt to open a database with OpenMode::CreateAlways, but the database is already opened by a client
-  IllegalDatabasePath,    // Attempt to open database with a path, that is outside the database root directory
-  LockTimeout,            // Lock timeout while waiting for attempting to read/write lock a blob
-  Deadlock,               // Deadlock while attempting to read/write a blob
-  BlobTooLarge,           // Attempted to write a blob, which is too large to write into the database
-  BlobDoesNotExist,       // Attempt to read/write a blob, which doesn't exist in the database
-  BlobAlreadyExists,      // Attempted to create a blob that already exists
-  BlobDeleted,            // Attempted to read/write a blob, which has been deleted in the current transaction
-  ClusterDoesNotExist,    // Attempt to delete a cluster, which does not exist in the database
-  ClusterDeleted,         // Attempt to read/write/create/delete a blob in a cluster, which has already been deleted
-  SegmentDoesNotExist,    // Attempt to delete a segment, which does not exist in the database
-  SegmentDeleted,         // Attempt to read/write/create/delete a blob/cluster in a segment, which has already been deleted
-  BlobLimitReached,       // Cannot create more blobs in the cluster
-  ClusterLimitReached,    // Cannot create more clusters in the segment
-  SegmentLimitReached,    // Cannot create more segments in the database
-  TransactionAlreadyOpen, // Attempted to start a new transaction with a transaction already in progress
-  InternalCommitError,    // An error during server commit - this should never happen and indicates a bug in the library
-  CannotWriteLockInMVCC,  // Attempted to set a write lock or perform a write/delete operation one database that is opened in MVCC mode
+  Generic,                      // Generic error
+  DbAlreadyOpen,                // Attempt to open a already opened database a second time without closing it first
+  DbCloseDuringTxn,             // Attempt to close a databse while a transaction is active
+  DbNotOpen,                    // Attempt to close a database, which wasn't opened or was already closed
+  TooManyDbsOpen,               // Attempt to open a database, but the client has already too many databases opened
+  DbDoesNotExist,               // Attempt to open a database with OpenMode::OpenFailIfNotExist and the database does not exist yet
+  DbAlreadyExists,              // Attempt to open a database with OpenMode::CreateFailIfExist and the database already exists
+  OverwriteOpenedDatabase,      // Attempt to open a database with OpenMode::CreateAlways, but the database is already opened by a client
+  CannotOpenForExclusiveAccess, // Attempt to open a database with exclusive access mode, but another client currently accesses this database
+  DbOpenedWithExclusiveAccess,  // Attempt to open a database that has been opened with exclusive access mode by another client
+  IllegalDatabasePath,          // Attempt to open database with a path, that is outside the database root directory
+  LockTimeout,                  // Lock timeout while waiting for attempting to read/write lock a blob
+  Deadlock,                     // Deadlock while attempting to read/write a blob
+  BlobTooLarge,                 // Attempted to write a blob, which is too large to write into the database
+  BlobDoesNotExist,             // Attempt to read/write a blob, which doesn't exist in the database
+  BlobAlreadyExists,            // Attempted to create a blob that already exists
+  BlobDeleted,                  // Attempted to read/write a blob, which has been deleted in the current transaction
+  ClusterDoesNotExist,          // Attempt to delete a cluster, which does not exist in the database
+  ClusterDeleted,               // Attempt to read/write/create/delete a blob in a cluster, which has already been deleted
+  SegmentDoesNotExist,          // Attempt to delete a segment, which does not exist in the database
+  SegmentDeleted,               // Attempt to read/write/create/delete a blob/cluster in a segment, which has already been deleted
+  BlobLimitReached,             // Cannot create more blobs in the cluster
+  ClusterLimitReached,          // Cannot create more clusters in the segment
+  SegmentLimitReached,          // Cannot create more segments in the database
+  TransactionAlreadyOpen,       // Attempted to start a new transaction with a transaction already in progress
+  InternalCommitError,          // An error during server commit - this should never happen and indicates a bug in the library
+  CannotWriteLockInMVCC,        // Attempted to set a write lock or perform a write/delete operation one database that is opened in MVCC mode
 };
 
 
@@ -87,6 +89,22 @@ public:
 
   std::string dbName;
 };
+
+class CannotOpenForExclusiveAccess : public Exception {
+public:
+  CannotOpenForExclusiveAccess(const std::string& dbName);
+
+  std::string dbName;
+};
+
+class DbOpenedWithExclusiveAccess : public Exception {
+public:
+  DbOpenedWithExclusiveAccess(const std::string& dbName);
+
+  std::string dbName;
+};
+
+
 
 class IllegalDatabasePath : public Exception {
 public:

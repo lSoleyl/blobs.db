@@ -50,6 +50,14 @@ std::ostream& operator<<(std::ostream& out, const DatabaseOpenResponse& message)
       out << "CANNOT_OVERWRITE_OPEN_DATABASE";
       break;
 
+    case DatabaseOpenResponse::Result::CANNOT_OPEN_FOR_EXCLUSIVE_ACCESS:
+      out << "CANNOT_OPEN_FOR_EXCLUSIVE_ACCESS";
+      break;
+
+    case DatabaseOpenResponse::Result::DATABASE_OPENED_WITH_EXCLUSIVE_ACCESS:
+      out << "DATABASE_OPENED_WITH_EXCLUSIVE_ACCESS";
+      break;
+
     default:
       assert(false); // missing stringification?
   }

@@ -20,6 +20,8 @@ struct DatabaseOpenResponse : public Message {
     DATABASE_DOES_NOT_EXIST, // When opening with OpenMode::OpenFailIfNotExist and the database does not exist
     DATABASE_ALREADY_EXISTS, // When opening with OpenMode::CreateFailIfExist and the database already exists
     CANNOT_OVERWRITE_OPEN_DATABASE, // When opening with OpenMode::CreateAlways
+    CANNOT_OPEN_FOR_EXCLUSIVE_ACCESS, // The database is opened by at least one other client, so it cannot be opened for exclusive access
+    DATABASE_OPENED_WITH_EXCLUSIVE_ACCESS, // Another client has opened this database with exclusive access, so this database cannot be opened
   };
 
 

@@ -24,20 +24,37 @@ MessagePointer DatabaseOpen::Create(std::string_view databaseName, OpenMode open
 }
 
 
+DatabaseOpen::StructuredOpenMode DatabaseOpen::GetStructuredOpenMode(OpenMode openMode) {
+  StructuredOpenMode result;
+  result.exclusive = openMode >= OpenMode::CreateIfNotExistExclusive;
+  if (result.exclusive) {
+    result.baseMode = static_cast<OpenMode>(static_cast<std::underlying_type_t<OpenMode>>(openMode) - static_cast<std::underlying_type_t<OpenMode>>(OpenMode::CreateIfNotExistExclusive));
+  } else {
+    result.baseMode = openMode;
+  }
+  return result;
+}
+
+
 std::ostream& operator<<(std::ostream& out, const DatabaseOpen& message) {
   return out << message.type << '(' << message.GetDatabaseName() << ", " << message.openMode << ", " << (message.mvcc ? "mvcc" : "update") << ')';
 }
 
 
 std::ostream& operator<<(std::ostream& out, DatabaseOpen::OpenMode openMode) {
-  switch (openMode) {
-    case DatabaseOpen::OpenMode::CreateIfNotExist: return out << "CreateIfNotExist";
-    case DatabaseOpen::OpenMode::OpenFailIfNotExist: return out << "OpenFailIfNotExist";
-    case DatabaseOpen::OpenMode::CreateFailIfExist: return out << "CreateFailIfExist";
-    case DatabaseOpen::OpenMode::CreateAlways: return out << "CreateAlways";
+  auto [baseMode, exclusive] = DatabaseOpen::GetStructuredOpenMode(openMode);
+
+  switch (baseMode) {
+    case DatabaseOpen::OpenMode::CreateIfNotExist: out << "CreateIfNotExist"; break;
+    case DatabaseOpen::OpenMode::OpenFailIfNotExist: out << "OpenFailIfNotExist"; break;
+    case DatabaseOpen::OpenMode::CreateFailIfExist: out << "CreateFailIfExist"; break;
+    case DatabaseOpen::OpenMode::CreateAlways: out << "CreateAlways"; break;
+    default: assert(false); // unhandled type
   }
 
-  assert(false); // unhandled type
+  if (exclusive) {
+    out << "Exclusive";
+  }
   return out;
 }
 

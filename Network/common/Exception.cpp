@@ -30,8 +30,18 @@ DbDoesNotExist::DbDoesNotExist(const std::string& dbName) :
 DbAlreadyExists::DbAlreadyExists(const std::string& dbName) : 
   Exception("Attempted to create database: '" + dbName + "', but it already exists", ExceptionCode::DbAlreadyExists), dbName(dbName) {}
 
+TODO("Once we have client ids we should also print the client, which holds the database open");
 OverwriteOpenedDatabase::OverwriteOpenedDatabase(const std::string& dbName) : 
-  Exception("Cannot create empty database: '" + dbName + "', becaus it is already opened", ExceptionCode::OverwriteOpenedDatabase), dbName(dbName) {}
+  Exception("Cannot create empty database: '" + dbName + "', because it is already opened", ExceptionCode::OverwriteOpenedDatabase), dbName(dbName) {}
+
+TODO("Once we have client ids we should also print the client, which holds the database open");
+CannotOpenForExclusiveAccess::CannotOpenForExclusiveAccess(const std::string& dbName) :
+  Exception("Cannot open database: '" + dbName + "' for exclusive access, because it is already opened by another client", ExceptionCode::CannotOpenForExclusiveAccess), dbName(dbName) {}
+
+TODO("Once we have client ids we should also print the client, which holds the database open with exclusive access");
+DbOpenedWithExclusiveAccess::DbOpenedWithExclusiveAccess(const std::string& dbName) :
+  Exception("Cannot open database: '" + dbName + "', because another client opened it with exclusive access", ExceptionCode::DbOpenedWithExclusiveAccess), dbName(dbName) {
+}
 
 IllegalDatabasePath::IllegalDatabasePath(const std::string& dbName) : 
   Exception("Attempted to open database: '" + dbName + "', but specified path is outside the databse root dir", ExceptionCode::IllegalDatabasePath), dbName(dbName) {}
