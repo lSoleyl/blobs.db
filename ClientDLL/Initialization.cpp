@@ -27,6 +27,11 @@ void Shutdown() {
   Session::Shutdown();
 }
 
+// Dummy implementation for regular clients
+std::chrono::milliseconds blobs::standalone::SetDatabaseCloseDelay(std::chrono::milliseconds closeDelay) {
+  return std::chrono::milliseconds(0);
+}
+
 
 // Now the dummy Configuration implementation to avoid linker errors when using Config in regular client dll
 Configuration& Configuration::Get() {

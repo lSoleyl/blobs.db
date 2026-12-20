@@ -90,6 +90,10 @@ std::chrono::milliseconds Server::GetDatabaseCloseDelay() const {
   return databaseCloseDelay;
 }
 
+void Server::SetDatabaseCloseDelay(std::chrono::milliseconds closeDelay) {
+  databaseCloseDelay = closeDelay;
+}
+
 void Server::ProcessReceivedMessages() {
 
   // Process all outstanding messages

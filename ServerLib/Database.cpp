@@ -70,7 +70,7 @@ Database::OpenResultStruct Database::Open(std::string_view databaseName, OpenMod
         // Cannot re-create a database that is in active use
         return OpenResult::CANNOT_OVERWRITE_OPEN_DATABASE;
       } else {
-        // Database is still known, but not in use (this cannot happen at the moment, but is possible if we introduce a delayed close)
+        // Database is still known, but not in use (this can happen if we have a close delay)
         // To simplify the logic below, simply close the database and reopen it.
         database->Close();
         database = nullptr;
@@ -123,12 +123,19 @@ void Database::Release() {
       auto closeTimePoint = std::chrono::steady_clock::now() + closeDelay;
       delayedCloseAt = closeTimePoint;
 
+      // Take a weak_ptr for the database to skip the Close if the database has been deleted in the mean time (see Database::Open() CreateAlways case)
+      auto weakThis = weak_from_this();
+
       // Schedule the close task to run at the calculated close time
       Server::Instance().GetScheduler().RunAt(closeTimePoint, Scheduler::Task::Create([=]() {
-        if (useCount == 0 && delayedCloseAt == closeTimePoint) {
-          // Database is still not in use and wasn't in use between running the task and now
-          BLOBS_LOG_DEBUG("Closing database " << name << " after " << closeDelay.count() << "ms delay");
-          Close();
+        // Only attempt to close the database if it hasn't been deleted in the mean time
+        if (auto sharedThis = weakThis.lock()) {
+          // If sharedThis exists, then the captured `this` is also still valid and points at the same object
+          if (useCount == 0 && delayedCloseAt == closeTimePoint) {
+            // Database is still not in use and wasn't in use between running the task and now
+            BLOBS_LOG_DEBUG("Closing database " << name << " after " << closeDelay.count() << "ms delay");
+            Close();
+          }
         }
       }));
       

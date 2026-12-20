@@ -2,6 +2,7 @@
 
 #include <blobs/Initialization.hpp>
 #include <blobs/Session.hpp>
+#include <blobs/Exception.hpp>
 #include <network/StandaloneFactory.hpp>
 #include <server/Server.hpp>
 #include <server/Logging.hpp>
@@ -41,6 +42,13 @@ public:
     }
   }
 
+  /** Needed only for blobs::standalone::SetDatabaseCloseDelay
+   */
+  std::chrono::milliseconds UpdateDatabaseCloseDelay(std::chrono::milliseconds closeDelay) {
+    auto oldValue = serverInstance.GetDatabaseCloseDelay();
+    serverInstance.SetDatabaseCloseDelay(closeDelay);
+    return oldValue;
+  }
 
   static std::unique_ptr<StandaloneServer> instance;
 
@@ -76,6 +84,16 @@ void blobs::Initialize(const Configuration& config) {
   // Initialize the global session
   Session::Initialize();
 }
+
+
+std::chrono::milliseconds blobs::standalone::SetDatabaseCloseDelay(std::chrono::milliseconds closeDelay) {
+  if (!StandaloneServer::instance) {
+    throw blobs::Exception("SetDatabaseCloseDelay() must be called after Initialize() and before Shutdown()!");
+  }
+
+  return StandaloneServer::instance->UpdateDatabaseCloseDelay(closeDelay);
+}
+
 
 
 void blobs::Shutdown() {

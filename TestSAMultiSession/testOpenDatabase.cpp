@@ -1,6 +1,7 @@
 #include "pch.hpp"
 
 using namespace blobs;
+using namespace std::chrono_literals;
 
 
 
@@ -128,4 +129,35 @@ TEST_CASE("Test open 2 databases in single session") {
     database_ptr dbB(Database::Open(session, "localhost/mem:testOpenMultipleB"));
     REQUIRE(dbB->ReadString(0, 0, 0) == "b");
   }
+}
+
+/** Regression test for server crash that happened due to wrong handling of close delay with CreateAlways
+ */
+TEST_CASE("Test CreateAlways with close delay") {
+  auto connStr = "localhost/mem:testCreateAlwaysCloseDelay";
+  auto session = Session::Create();
+
+  struct PushCloseDelay {
+    PushCloseDelay(std::chrono::milliseconds newDelay) { oldDelay = standalone::SetDatabaseCloseDelay(newDelay); }
+    ~PushCloseDelay() { standalone::SetDatabaseCloseDelay(oldDelay); }
+    std::chrono::milliseconds oldDelay;
+  };
+  
+
+  {
+    PushCloseDelay pushedDelay(5ms); // 5ms should be enough to reproduce it
+
+    // Open the database and close it
+    database_ptr db(Database::Open(session, connStr));
+    db->WriteString(0, 0, 0, "TEST");
+    Transaction::Commit(session);
+  } // <- database closed here
+
+  // Now before the close delay runs out, we re-open the database with CreateAlways
+  database_ptr db(Database::Open(session, connStr, Database::OpenMode::CreateAlways));
+  REQUIRE(db->ReadString(0, 0, 0) == "");
+
+  // Now wait for 10ms to let the close delay trigger.
+  // Because the debug build sets the 0xdd debug pattern, the access violation may only be detectable in Release builds
+  std::this_thread::sleep_for(10ms);
 }

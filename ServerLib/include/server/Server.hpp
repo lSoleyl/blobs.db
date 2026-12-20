@@ -49,6 +49,10 @@ public:
    */
   std::chrono::milliseconds GetDatabaseCloseDelay() const;
 
+  /** Updates the database close delay after initialization (only used by blobs::standalone::SetDatabaseCloseDelay())
+   */
+  void SetDatabaseCloseDelay(std::chrono::milliseconds closeDelay);
+
   /** Resolves the passed database name into an absolute path base don the configured dbRootDir.
    *  Returns an empty optional if databaseName refers to a path located outside of dbRootDir.
    */
@@ -252,7 +256,7 @@ private:
    * 
    * default: 0 = no delay
    */
-  const std::chrono::milliseconds databaseCloseDelay;
+  std::chrono::milliseconds databaseCloseDelay;
 
   /** The scheduler is created inside the ServerMain() method and is used to schedule delayed invocations
    *  of certain tasks for time based events.

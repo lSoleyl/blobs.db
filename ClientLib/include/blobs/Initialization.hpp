@@ -163,6 +163,14 @@ public:
   Configuration& operator=(const Configuration&) = delete;
 };
 
+/** Server reconfiguration at runtime after first call to Initialize (only for standlone mode). These calls are no-ops for regular client-server clients.
+ */
+namespace standalone {
+  /** Updates the database close delay and returns the previously configured value
+   */
+  BLOBS_EXPORT std::chrono::milliseconds SetDatabaseCloseDelay(std::chrono::milliseconds closeDelay);
+}
+
 
 /** This function should be called after all connections have been closed to perform some final cleanup operations
  */
