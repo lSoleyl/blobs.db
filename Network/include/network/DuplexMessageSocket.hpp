@@ -38,6 +38,12 @@ protected:
    */
   void CloseSocket();
 
+  /** Before reconnecting to the database server all queued messages must be deleted. Otherwise 
+   *  a message queued on the old connection before realising the connection is closed will stay queued
+   *  until the reconnect and may then be sent to the newly opened connection, which is unwanted behavior.
+   */
+  void ClearSendQueueForReconnect();
+
   /** To be implemented by the inheriting class. Handle closed connection
    */
   virtual void HandleSocketClosed() = 0;

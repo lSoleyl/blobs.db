@@ -37,6 +37,11 @@ void DuplexMessageSocket::CloseSocket() {
   }
 }
 
+void DuplexMessageSocket::ClearSendQueueForReconnect() {
+  std::scoped_lock<std::mutex> lock(send.mutex);
+  send.queue.clear();
+}
+
 
 void DuplexMessageSocket::HandleIOCompletion(DWORD bytesTransferred, OVERLAPPED* overlapped) {
   if (bytesTransferred == 0) {

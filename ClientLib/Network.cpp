@@ -9,6 +9,37 @@
 namespace blobs {
 namespace internal {
 
+
+Network::ConnectionIdHandle::ConnectionIdHandle(Network* network, connection_id id) : network(network), id(id) {}
+
+Network::ConnectionIdHandle::ConnectionIdHandle(ConnectionIdHandle&& other) : network(other.network), id(other.id) {
+  other.network = nullptr; // take ownership of the id
+}
+
+Network::ConnectionIdHandle& Network::ConnectionIdHandle::operator=(ConnectionIdHandle&& other) {
+  this->~ConnectionIdHandle();
+  new (this) ConnectionIdHandle(std::move(other));
+  return *this;
+}
+
+Network::ConnectionIdHandle::~ConnectionIdHandle() {
+  if (network) {
+    network->Release(id);
+  }
+}
+
+connection_id Network::ConnectionIdHandle::operator*() const {
+  return id;
+}
+
+connection_id Network::ConnectionIdHandle::Keep() {
+  network = nullptr;
+  return id;
+}
+
+
+
+
 Network::Network() {}
 
 Network::~Network() {
@@ -16,7 +47,7 @@ Network::~Network() {
   assert(std::all_of(connections.begin(), connections.end(), [](const Connection& connection) { return !connection.client; }));
 }
 
-connection_id Network::Get(std::string_view host, int port) {
+Network::ConnectionIdHandle Network::GetConnectionId(std::string_view host, int port) {
   if (port > std::numeric_limits<uint16_t>::max()) {
     throw Exception("Specified connection port too large in '" + std::string(host) + ":" + std::to_string(port) + "'");
   }
@@ -25,13 +56,13 @@ connection_id Network::Get(std::string_view host, int port) {
   for (auto& entry : connections) {
     if (entry.host == host && entry.port == port) {
       if (!entry.client) {
-        // Connection has been closed -> reopen it
+        // Connection has been closed (by the server when closing the last database) -> reopen it
         entry.client = network::Factory::Instance().CreateClient(std::string(host), port);
       }
 
       // Return the index into the vector as the client id
       ++entry.useCount;
-      return static_cast<connection_id>(&entry - connections.data());
+      return ConnectionIdHandle(this, static_cast<connection_id>(&entry - connections.data()));
     }
   }
 
@@ -43,7 +74,7 @@ connection_id Network::Get(std::string_view host, int port) {
 
   // No connection to that server made yet -> create a new entry
   connections.push_back({ std::string(host), port, network::Factory::Instance().CreateClient(std::string(host), port), 1 });
-  return static_cast<connection_id>(connections.size() - 1);
+  return ConnectionIdHandle(this, static_cast<connection_id>(connections.size() - 1));
 }
 
 void Network::Release(connection_id connectionId) {
@@ -66,12 +97,50 @@ void Network::ServerClosedConnection(connection_id connectionId) {
 
 network::ClientInterface& Network::Get(connection_id connectionId) {
   assert(connectionId < connections.size());
-  if (!connections[connectionId].client) {
-    // Database attempting to access an already closed connection
+  auto& client = connections[connectionId].client;
+  if (!client) {
+    // Database attempting to access an already closed connection.
+    
+    // The client pointer is only reset when the last database using the connection is closed and the server
+    // closes the connection in response. So accessing this connection should not be possible from a library perspective
+    // and this situation indicates a programming error on the library side.
+    assert(false); 
     throw Exception("Server connection already closed");
   }
-  return *connections[connectionId].client;
+
+  if (!client->IsConnected()) {
+    // Attempt to access a connection, which has either failed to open or was closed by the server after being opened.
+    // To avoid handling this on each call site, we throw an exception here.
+    FIXME("We should also abort any currently running transaction");
+    throw exception::Disconnected();
+  }
+
+  return *client;
 }
+
+
+network::ClientInterface& Network::GetOrReconnect(connection_id connectionId) {
+  assert(connectionId < connections.size());
+  auto& client = connections[connectionId].client;
+  if (!client) {
+    // The client pointer is only reset when the last database using the connection is closed and the server
+    // closes the connection in response. So accessing this connection should not be possible from a library perspective
+    // and this situation indicates a programming error on the library side.
+    assert(false);
+  }
+
+  if (!client->IsConnected()) {
+    // Attempt to access a connection, which has either failed to open or was closed by the server after being opened.
+    // This is used by Database::Open(), so we should try to reconnect here.
+    client->Reconnect();
+    FIXME("We should also abort any currently running transaction");
+  }
+
+  return *client;
+}
+
+
+
 
 network::MessagePointer Network::AwaitMessage(network::ClientInterface& connection) {
   auto message = connection.AwaitMessage();

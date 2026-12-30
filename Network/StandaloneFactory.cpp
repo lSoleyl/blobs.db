@@ -7,6 +7,7 @@
 
 #include <vector>
 #include <mutex>
+#include <cassert>
 
 namespace blobs::network {
 
@@ -22,6 +23,14 @@ public:
   /** Wait for the next sever message without a timeout
    */
   virtual MessagePointer AwaitMessage();
+
+  /** Standalone client is always connected, always returns true
+   */
+  virtual bool IsConnected() const { return true; }
+
+  /** Reconnect is a no-op in standalone client, because connection is always open
+   */
+  virtual void Reconnect();
 
 
   const client_id id;
@@ -107,6 +116,11 @@ void StandaloneFactory::Client::SendMessageToServer(MessagePointer&& message) {
 
 MessagePointer StandaloneFactory::Client::AwaitMessage() {
   return messageQueue.AwaitMessage();
+}
+
+void StandaloneFactory::Client::Reconnect() {
+  // This should actually never be called, because the connection is never closed
+  assert(false);
 }
 
 

@@ -35,6 +35,7 @@ enum class ExceptionCode {
   TransactionAlreadyOpen,       // Attempted to start a new transaction with a transaction already in progress
   InternalCommitError,          // An error during server commit - this should never happen and indicates a bug in the library
   CannotWriteLockInMVCC,        // Attempted to set a write lock or perform a write/delete operation one database that is opened in MVCC mode
+  Disconnected,                 // Attempt to perform a server operation, but the network connection is disconnected
 };
 
 
@@ -213,6 +214,13 @@ public:
   TODO("Add blob location and database as parameter");
   CannotWriteLockInMVCC();
 };
+
+
+class Disconnected : public Exception {
+public:
+  Disconnected();
+};
+
 
 }
 

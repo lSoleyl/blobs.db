@@ -7,7 +7,7 @@
 
 namespace blobs {
   
-network::SocketClient::SocketClient(std::string serverAddress, std::string serverPort) : serverAddress(serverAddress), serverPort(serverPort) {
+network::SocketClient::SocketClient(std::string serverAddress, std::string serverPort) : serverAddress(serverAddress), serverPort(serverPort), status(Status::Connecting) {
   network::Initialize();
 
   // We must create the ioCompletionPort before actually starting the network thread as we may want to immediately
@@ -30,6 +30,9 @@ network::SocketClient::~SocketClient() {
 }
 
 void network::SocketClient::SendMessageToServer(MessagePointer&& message) {
+  // If the client is in a disconnected state then the caller should check this before calling SendMessageToServer, because
+  // a following AwaitMessage could wait forever. If the connection closes after sending the message or while waiting for the response, then
+  // a corresponding connection close message will be put into the receive queue and the caller will NOT wait forever.
   AccessSendQueue() << std::move(message);
 }
 
@@ -37,6 +40,25 @@ void network::SocketClient::SendMessageToServer(MessagePointer&& message) {
 
 network::MessagePointer network::SocketClient::AwaitMessage() {
   return receiveQueue.AwaitMessage();
+}
+
+bool network::SocketClient::IsConnected() const {
+  return status != Status::Disconnected;
+}
+
+void network::SocketClient::Reconnect() {
+  Status expected = Status::Disconnected;
+  if (status.compare_exchange_strong(expected, Status::Connecting)) {
+    // Since we are disconnected, the network thread has stopped.
+    networkThread.join();
+
+    // Don't keep any previously queued messages in here. This would result in these 
+    // messages being sent to the newly opened connection, which would result in error messages from the server
+    ClearSendQueueForReconnect();
+
+    // Start the network thread
+    networkThread = std::thread([this]() { NetworkThreadMain(); });
+  }
 }
 
 network::Resource<addrinfo*> network::SocketClient::GetServerAddress() const {
@@ -85,6 +107,7 @@ void network::SocketClient::NetworkThreadMain() {
 
   try {
     InitializeMessageSocket(ConnectToServer(), ioCompletionPort);
+    status = Status::Connected;
 
     // This loop may be terminated by calling ioCompletionPort.StopProcessing()
     while (true) { 
@@ -99,6 +122,8 @@ void network::SocketClient::NetworkThreadMain() {
     // Transmit the exception to the main thread
     receiveQueue.MessageReceived(message::NetworkException::Create(ex.what()));
   }
+
+  status = Status::Disconnected;
 }
 
 
@@ -106,7 +131,9 @@ void network::SocketClient::NetworkThreadMain() {
 
 void network::SocketClient::HandleSocketClosed() {
   // Notify the client's main thread about this by simply posting a connection closed message into the message receive queue
+  status = Status::Disconnected;
   receiveQueue.MessageReceived(message::ConnectionClosed::Create());
+  FIXME("Will this somehow terminate the client network thread? When is this being called?");
 }
 
 void network::SocketClient::HandleMessageReceived(MessagePointer message) {

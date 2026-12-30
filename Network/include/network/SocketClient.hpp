@@ -23,6 +23,16 @@ public:
    */
   virtual MessagePointer AwaitMessage() override;
 
+  /** True if the state is Connecting or Connected
+   */
+  virtual bool IsConnected() const override;
+
+  /** When in disconnected state call this method to reopen the server connection.
+   *  This operation clears the send queue as the send queue may hold a message that was scheduled
+   *  on a previous connection before noticing that the connection is broken. In that case the 
+   *  message would stay in the send queue and be sent after the reconnect, which is not intended.
+   */
+  virtual void Reconnect() override;
 
 private:
   void NetworkThreadMain();
@@ -44,9 +54,10 @@ private:
   std::string serverAddress;
   std::string serverPort;
   IOCompletionPort ioCompletionPort;
-
-
   ReceiveMessageQueue receiveQueue;
+  
+  enum class Status { Connecting, Connected, Disconnected };
+  std::atomic<Status> status;
 };
 
 

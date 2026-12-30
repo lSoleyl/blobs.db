@@ -92,21 +92,19 @@ Database* Database::Open(const Session::Handle& session, const char* hostNameDat
   auto sessionLock = session->Lock();
   auto& network = session->Network();
   // Get the connection to the database server (open or reuse)
-  auto connectionId = network.Get(hostName, port);
+  // The returned connection id handle will automatically call network.Release() in any error path unless .Keep() is called in the success case
+  auto connectionIdHandle = network.GetConnectionId(hostName, port);
 
-  auto& client = network.Get(connectionId);
+  // Get the network existing network client and reconnect in case the connection is broken or the previous connect attempt failed
+  auto& client = network.GetOrReconnect(*connectionIdHandle);
   client.SendMessageToServer(network::message::DatabaseOpen::Create(databaseName, static_cast<network::message::DatabaseOpen::OpenMode>(openMode), mvcc));
 
   // Await the DatabaseOpenResponse
   auto message = network.ExpectMessage<network::message::DatabaseOpenResponse>(client);
   
   if (message->result == network::message::DatabaseOpenResponse::Result::SUCCESS) {
-    return new Database(session, std::string(databaseName), message->databaseId, connectionId, mvcc);
+    return new Database(session, std::string(databaseName), message->databaseId, connectionIdHandle.Keep(), mvcc);
   }
-  
-  // Opening the database failed for some reason -> release the network connection to not leak it since
-  // no database has been created to hold on to it.
-  network.Release(connectionId);
 
   switch (message->result) {
     case network::message::DatabaseOpenResponse::Result::DATABASE_OPEN_FAILED:

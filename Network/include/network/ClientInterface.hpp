@@ -19,6 +19,15 @@ public:
   /** Wait for the next sever message without a timeout
    */
   virtual MessagePointer AwaitMessage() = 0;
+
+  /** Returns true if the client is in a state where it can accept messages to be sent to the client.
+   *  This also includes the "still connecting" state if messages can be queued in that case. 
+   */
+  virtual bool IsConnected() const = 0;
+
+  /** This method must only be called if IsConnected() returns false to attempt a reconnect.
+   */
+  virtual void Reconnect() = 0;
 };
 
 
