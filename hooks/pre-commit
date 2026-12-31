@@ -1,0 +1,24 @@
+#!/bin/bash
+
+PATTERN="DONTSUBMIT"
+FOUND=0
+
+# Iterate over staged files (Added, Copied, Modified, Renamed)
+while IFS= read -r -d '' FILE; do
+
+    # Read the file contents directly from the Git index
+    if git show ":$FILE" | grep -nH -- "$PATTERN"; then
+        echo ""
+        echo "ERROR: Found forbidden string '$PATTERN' in staged file: $FILE"
+        FOUND=1
+    fi
+
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+if [ "$FOUND" -eq 1 ]; then
+    echo ""
+    echo "Commit rejected: Remove all occurrences of '$PATTERN' from the staged files."
+    exit 1
+fi
+
+exit 0
