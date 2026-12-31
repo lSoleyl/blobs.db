@@ -100,6 +100,9 @@ InternalCommitError::InternalCommitError(std::string_view reason) : Exception(re
 CannotWriteLockInMVCC::CannotWriteLockInMVCC() : Exception("Cannot set a write lock with databse opened in MVCC mode", ExceptionCode::CannotWriteLockInMVCC) {}
 
 
-Disconnected::Disconnected() : Exception("Operation failed, because connection is closed", ExceptionCode::Disconnected) {}
+ConnectionLost::ConnectionLost() : ConnectionLost("Operation failed, because connection is lost") {}
+
+ConnectionLost::ConnectionLost(std::string_view reason) : Exception(reason, ExceptionCode::ConnectionLost) {}
+
 
 }}

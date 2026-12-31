@@ -3,6 +3,7 @@
 #include <network/Factory.hpp>
 #include <network/message/NetworkException.hpp>
 #include <blobs/Exception.hpp>
+#include <blobs/Session.hpp>
 
 #include <algorithm>
 
@@ -40,7 +41,7 @@ connection_id Network::ConnectionIdHandle::Keep() {
 
 
 
-Network::Network() {}
+Network::Network(Session& session) : session(session) {}
 
 Network::~Network() {
   // Deleting the network while a connection is still in use means we did something wrong with the use count an have a connection resource leak!
@@ -88,8 +89,14 @@ void Network::Release(connection_id connectionId) {
 
 void Network::ServerClosedConnection(connection_id connectionId) {
   assert(connectionId < connections.size());
-  --connections[connectionId].useCount;
-  connections[connectionId].client.reset(); // always reset the connection if the server closed it
+  
+  // The server should only close the connection if the last database has been closed, but then again
+  // we could lose the connection due to network failure inside a Database::Close() in which case we don't want to 
+  // report this as an error and just carry on.
+  if (--connections[connectionId].useCount == 0) {
+    // Last user released the connection -> close it
+    connections[connectionId].client.reset();
+  }
 }
 
 
@@ -110,9 +117,11 @@ network::ClientInterface& Network::Get(connection_id connectionId) {
 
   if (!client->IsConnected()) {
     // Attempt to access a connection, which has either failed to open or was closed by the server after being opened.
+    // Notify the session about this to abort any currently running transaction and mark all databases as disconnected.
+    session.ConnectionLost(connectionId);
+
     // To avoid handling this on each call site, we throw an exception here.
-    FIXME("We should also abort any currently running transaction");
-    throw exception::Disconnected();
+    throw exception::ConnectionLost();
   }
 
   return *client;
@@ -131,22 +140,34 @@ network::ClientInterface& Network::GetOrReconnect(connection_id connectionId) {
 
   if (!client->IsConnected()) {
     // Attempt to access a connection, which has either failed to open or was closed by the server after being opened.
-    // This is used by Database::Open(), so we should try to reconnect here.
+    // This is used by Database::Open(), so we should try to reconnect here... after aborting any currently running transaction and marking 
+    // all currently opened databases as disconnected
+    session.ConnectionLost(connectionId);
     client->Reconnect();
-    FIXME("We should also abort any currently running transaction");
   }
 
   return *client;
 }
 
 
+network::ClientInterface* Network::GetIfConnected(connection_id connectionId) {
+  assert(connectionId < connections.size());
+  auto& client = connections[connectionId].client;
+  return (client && client->IsConnected()) ? client.get() : nullptr;
+}
 
 
 network::MessagePointer Network::AwaitMessage(network::ClientInterface& connection) {
   auto message = connection.AwaitMessage();
   if (auto ex = message.Get<network::message::NetworkException>()) {
-    // Translate any network exception into a blobs::Exception
-    throw blobs::Exception(ex->GetExceptionMessage());
+    // Notify the session about the closed connection (this will abort any running transaction)
+    // For that we must lookup the connection_id from the client instance
+    auto pos = std::find_if(connections.begin(), connections.end(), [&](Connection& entry) { return entry.client.get() == &connection; });
+    assert(pos != connections.end());
+    session.ConnectionLost(static_cast<connection_id>(std::distance(connections.begin(), pos)));
+
+    // Translate any network exception into blobs::exception::ConnectionLost
+    throw blobs::exception::ConnectionLost(ex->GetExceptionMessage());
   }
   return message;
 }

@@ -22,7 +22,7 @@ namespace blobs {
 
 
 Database::Database(const Session::Handle& session, std::string name, database_id id, connection_id connectionId, bool useMVCC) : name(std::move(name)), id(id), connectionId(connectionId), 
-  cache(new internal::BlobCache(*session)), session(session), useStickyLocks(session->Transactions().useStickyLocks), lockTimeoutMs(session->Transactions().lockTimeoutMs)
+  cache(new internal::BlobCache(*session)), session(session), useStickyLocks(session->Transactions().useStickyLocks), lockTimeoutMs(session->Transactions().lockTimeoutMs), connected(true)
 {
   assert(session->OwnsLock());
   session->Databases(connectionId).openedDatabases.emplace(id, this);
@@ -106,7 +106,11 @@ Database* Database::Open(const Session::Handle& session, const char* hostNameDat
     return new Database(session, std::string(databaseName), message->databaseId, connectionIdHandle.Keep(), mvcc);
   }
 
-  switch (message->result) {
+  HandleDatabaseOpenError(*message, databaseName);
+}
+
+[[noreturn]] void Database::HandleDatabaseOpenError(const network::message::DatabaseOpenResponse& response, std::string_view databaseName) {
+  switch (response.result) {
     case network::message::DatabaseOpenResponse::Result::DATABASE_OPEN_FAILED:
       TODO("Get more details for the failure");
       throw Exception("Failed to open database!");
@@ -135,11 +139,10 @@ Database* Database::Open(const Session::Handle& session, const char* hostNameDat
     case network::message::DatabaseOpenResponse::Result::DATABASE_OPENED_WITH_EXCLUSIVE_ACCESS:
       throw exception::DbOpenedWithExclusiveAccess(std::string(databaseName));
   }
-  
-  assert(false); // unhandled result type
-  // not reached
-  return nullptr;
+
+  assert(false); // not reached
 }
+
 
 Database* Database::Open(const Session::Handle& session, const char* hostName, size_t hostNameLen, const wchar_t* databaseName, size_t databaseNameLen, OpenMode openMode, int port, bool mvcc) {
   // Simply convert the UTF-16 database name into UTF-8 and call the regular Open() function
@@ -228,6 +231,9 @@ std::pair<const void*, blob_size> Database::ReadBlobInternal(segment_id segment,
   static_assert(static_cast<int>(Lock::None) == static_cast<int>(Transaction::LockMode::None));
   static_assert(static_cast<int>(Lock::Read) == static_cast<int>(Transaction::LockMode::Read));
   static_assert(static_cast<int>(Lock::Write) == static_cast<int>(Transaction::LockMode::Write));
+
+  // Throw ConnectionLost exception if this database is marked as disconnected
+  CheckConnected();
 
   if (lock == Lock::None) {
     // Dirty reads are much more simplfied - no running transaction needed, no cache to update (and they are allowed during MVCC)
@@ -351,15 +357,13 @@ std::pair<const void*, blob_size> Database::DirtyReadBlobInternal(segment_id seg
 
 
 
-void Database::ReadBlobs(MultiBlobRequest& blobs, Lock lock) {
+void Database::ReadBlobs(MultiBlobRequest& blobs, Lock lock) {  
   using network::message::BlobsRead;
   if (blobs.Size() > std::numeric_limits<decltype(BlobsRead::nBlobsRequested)>::max()) {
     // We can request up to 255 blobs in one atomic read operation for now
     // We could internally create multiple requests if the number is larger but for now we keep the limit here.
     throw Exception("Too many blobs requested at once");
   }
-
-  
 
   // First validate that all specified blobs are valid and we have no duplicate blobs
   std::unordered_set<BlobLocation> requestedLocations;
@@ -385,8 +389,12 @@ void Database::ReadBlobs(MultiBlobRequest& blobs, Lock lock) {
   }
 
   auto sessionLock = session->Lock();
-  auto transaction = (lock != Lock::None) ? &GetTransaction() : nullptr; // We don't need a transaction when performing a dirty read
   
+  // Cannot read blobs with a disconnected database
+  CheckConnected();
+
+  auto transaction = (lock != Lock::None) ? &GetTransaction() : nullptr; // We don't need a transaction when performing a dirty read
+
   
   if (lock == Lock::Write && IsMVCC()) {
     // Cannot set write locks in MVCC - we can catch this logic error in the client to avoid the 
@@ -562,6 +570,9 @@ void Database::WriteBlob(segment_id segment, cluster_id cluster, blob_id blob, c
 void Database::WriteBlobInternal(segment_id segment, cluster_id cluster, blob_id blob, const void* blobData, size_t blobSize) {
   assert(session->OwnsLock());
 
+  // Cannot write blobs with a disconnected database
+  CheckConnected();
+
   // Get the currently running transaction or start a new one if no is running yet
   auto& transaction = GetTransaction();
   BlobLocation location(segment, cluster, blob);
@@ -615,6 +626,10 @@ void Database::WriteBlobs(MultiBlobRequest& blobs) {
   }
 
   auto sessionLock = session->Lock();
+
+  // Cannot create blobs with a disconnected database
+  CheckConnected();
+
   auto& transaction = GetTransaction();
 
   if (IsMVCC()) {
@@ -709,6 +724,9 @@ blob_id Database::CreateBlob(segment_id segment, cluster_id cluster, const void*
   // Only one thread at a time may create a blob
   auto sessionLock = session->Lock();
 
+  // Cannot create blobs with a disconnected database
+  CheckConnected();
+
   // Create the new blob and directly write the data into it
   auto blobId = CreateBlobInternal(segment, cluster);
   WriteBlobInternal(segment, cluster, blobId, blobData, blobSize);
@@ -742,6 +760,9 @@ void Database::CreateBlobAt(segment_id segment, cluster_id cluster, blob_id blob
   // Only one thread at a time may create a blob
   auto sessionLock = session->Lock();
 
+  // Cannot create blobs with a disconnected database
+  CheckConnected();
+
   // Create the blob and write the data into it
   CreateBlobInternalAt(segment, cluster, blob);
   WriteBlobInternal(segment, cluster, blob, blobData, blobSize);
@@ -758,6 +779,9 @@ cluster_id Database::CreateCluster(segment_id segment) {
 
   // Only one thread at a time may create a cluster
   auto sessionLock = session->Lock();
+
+  // Cannot create clusters with a disconnected database
+  CheckConnected();
 
   // Acquire a write lock to (NextFreeClusterId,NextFreeBlobId), which will allow us to create clusters and blobs cluster and
   // also tell us the next cluster id to use
@@ -808,6 +832,9 @@ cluster_id Database::CreateCluster(segment_id segment) {
 segment_id Database::CreateSegment() {
   // Only one thread at a time may create a segment
   auto sessionLock = session->Lock();
+
+  // Cannot create segments with a disconnected database
+  CheckConnected();
 
   // Acquire a write lock to (NextFreeClusterId,NextFreeBlobId), which will allow us to create clusters and blobs cluster and
   // also tell us the next cluster id to use
@@ -860,6 +887,9 @@ segment_id Database::CreateSegment() {
 void Database::DeleteBlob(segment_id segment, cluster_id cluster, blob_id blob) {
   auto sessionLock = session->Lock();
 
+  // Cannot delete blobs with a disconnected database
+  CheckConnected();
+
   // Get the currently running transaction or start a new one if no is running yet
   auto& transaction = GetTransaction();
   BlobLocation location(segment, cluster, blob);
@@ -887,6 +917,9 @@ void Database::DeleteBlob(segment_id segment, cluster_id cluster, blob_id blob) 
 
 void Database::DeleteCluster(segment_id segment, cluster_id cluster) {
   auto sessionLock = session->Lock();
+
+  // Cannot delete clusters with a disconnected database
+  CheckConnected();
 
   // Get the currently running transaction or start a new one if no is running yet
   auto& transaction = GetTransaction();
@@ -918,6 +951,9 @@ void Database::DeleteCluster(segment_id segment, cluster_id cluster) {
 
 void Database::DeleteSegment(segment_id segment) {
   auto sessionLock = session->Lock();
+
+  // Cannot delete segments with a disconnected database
+  CheckConnected();
 
   // Get the currently running transaction or start a new one if no is running yet
   auto& transaction = GetTransaction();
@@ -957,6 +993,9 @@ Range<blob_id> Database::GetAllBlobs(segment_id segment, cluster_id cluster, Loc
 
   // Only one thread at a time may query the blob list
   auto sessionLock = session->Lock();
+
+  // Cannot read blob list with a disconnected database
+  CheckConnected();
 
   // Get the currently running transaction or start a new one if no is running yet
   // Unless we attempt to perform a dirty (lockless) read then we don't need a running transaction
@@ -1000,6 +1039,9 @@ Range<cluster_id> Database::GetAllClusters(segment_id segment, Lock lock) {
   // Only one thread at a time may query the blob list
   auto sessionLock = session->Lock();
 
+  // Cannot read cluster list with a disconnected database
+  CheckConnected();
+
   // Get the currently running transaction or start a new one if no is running yet
   // Unless we attempt to perform a dirty (lockless) read then we don't need a running transaction
   auto transaction = (lock == Lock::None) ? nullptr : &GetTransaction();
@@ -1040,6 +1082,9 @@ Range<segment_id> Database::GetAllSegments(Lock lock) {
   // Only one thread at a time may query the segment list
   auto sessionLock = session->Lock();
 
+  // Cannot segment blob list with a disconnected database
+  CheckConnected();
+
   // Get the currently running transaction or start a new one if no is running yet
   // Unless we attempt to perform a dirty (lockless) read then we don't need a running transaction
   auto transaction = (lock == Lock::None) ? nullptr : &GetTransaction();
@@ -1079,31 +1124,39 @@ void Database::Close() {
   }
 
   auto& network = session->Network();
-  auto& client = network.Get(connectionId);
-  client.SendMessageToServer(network::message::DatabaseClose::Create(id));
-  auto message = network.AwaitMessage(client);
-  if (auto closeResponse = message.Get<network::message::DatabaseCloseResponse>()) {
-    if (closeResponse->result == network::message::DatabaseCloseResponse::Result::TRANSACTION_IN_PROGRESS) {
-      assert(false); // Apparently the server believes that this client a transaction running, while the client thinks he doesn't
-      throw exception::DbCloseDuringTxn(name);
+
+  // Skip the server side connection close if the connection has been lost in between.
+  if (auto client = network.GetIfConnected(connectionId)) {
+    client->SendMessageToServer(network::message::DatabaseClose::Create(id));
+
+    try {
+      auto closeResponse = network.ExpectMessage<network::message::DatabaseCloseResponse>(*client);
+      if (closeResponse->result == network::message::DatabaseCloseResponse::Result::TRANSACTION_IN_PROGRESS) {
+        assert(false); // Apparently the server believes that this client has a transaction running, while the client thinks he doesn't
+        throw exception::DbCloseDuringTxn(name);
+      }
+
+      if (closeResponse->result == network::message::DatabaseCloseResponse::Result::DATABASE_NOT_OPEN) {
+        // This should also never happen unless the client somehow manages to call Close() twice without crashing 
+        // after calling it on the already deleted Database object the second time.
+        throw exception::DbNotOpen(name);
+      }
+
+      // Server confirmed closing of this database -> release connection and delete this database instance
+      network.Release(connectionId);
+
+    } catch (exception::ConnectionLost& ex) {
+      // Server confirmed close of last database by simply closing the connection
+      // ... or unlucky connection loss. In both cases the database is fully closed and the connection released.
+      network.ServerClosedConnection(connectionId);
     }
-
-    if (closeResponse->result == network::message::DatabaseCloseResponse::Result::DATABASE_NOT_OPEN) {
-      // This should also never happen unless the client somehow manages to call Close() twice without crashing 
-      // after calling it on the already deleted Database object the second time.
-      throw exception::DbNotOpen(name);
-    }
-
-
-    // Server confirmed closing of this database -> release connection and delete this database instance
-    network.Release(connectionId);  
-  } else if (auto closed = message.Get<network::message::ConnectionClosed>()) {
-    // Server confirmed close of last database by simply closing the connection
-    network.ServerClosedConnection(connectionId);
   } else {
-    throw Exception("Unexpected server response to DatabaseClose");
+    // Connection lost before calling Close()... in that case we must still release the connection id to avoid keeping the connection around
+    // after Close() has been called on the last database object
+    network.Release(connectionId);
   }
-
+  
+  
   // Important: We copy the session handle here BEFORE deleting the database as this database MAY be the last object referencing this session
   //            in which case the session would be destroyed with it together with the mutex we are currently holding. To prevent that we copy 
   //            the session handle to keep the session alive at least until AFTER the database object is destroyed and so we can safely release 
@@ -1117,6 +1170,31 @@ void Database::Close() {
   //            together with the mutex this lock holds.
   sessionLock.Unlock();
 }
+
+bool Database::IsConnected() const {
+  return connected;
+}
+
+void Database::Reconnect(OpenMode openMode) {
+  auto lock = session->Lock();
+
+  auto& network = session->Network();
+  auto& client = network.GetOrReconnect(connectionId);
+  
+  client.SendMessageToServer(network::message::DatabaseOpen::Create(name, static_cast<network::message::DatabaseOpen::OpenMode>(openMode), mvcc.setting));
+
+  // Await the DatabaseOpenResponse
+  auto message = network.ExpectMessage<network::message::DatabaseOpenResponse>(client);
+
+  if (message->result == network::message::DatabaseOpenResponse::Result::SUCCESS) {
+    // The server may have assigned this database a new id on the server side
+    id = message->databaseId;
+    connected = true;
+  } else {
+    HandleDatabaseOpenError(*message, name);
+  }
+}
+
 
 Session::Handle Database::GetSession() const {
   return session;
@@ -1139,6 +1217,22 @@ void Database::AssignStickyLocks(std::unique_ptr<internal::HeldLocks> stickyLock
   // it should have transfered its sticky locks into the transaction.
   assert(!this->stickyLocks);
   this->stickyLocks = std::move(stickyLocks);
+}
+
+void Database::SetDisconnected() {
+  connected = false;
+}
+
+database_id Database::GetId() const {
+  return id;
+}
+
+void Database::CheckConnected() {
+  if (!connected) {
+    // Here no Session::ConnectionLost() is needed, because the connected flag can only be set by calling Session::ConnectionLost().
+    // In other words, the transaction has already been aborted.
+    throw exception::ConnectionLost("Cannot access database: server connection lost");
+  }
 }
 
 

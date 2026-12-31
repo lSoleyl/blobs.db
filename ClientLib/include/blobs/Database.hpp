@@ -17,6 +17,7 @@ class Transaction;
 
 namespace network::message { 
   struct BlobsReadResponse;
+  struct DatabaseOpenResponse;
 }
 
 namespace internal {
@@ -556,6 +557,25 @@ public:
    */
   BLOBS_EXPORT void Close();
 
+
+  /** Returns true if the database has an active connection to the server (regular case)
+   *  Returns false if the connection to the server has been lost and Reconnect() not called yet.
+   *  The database cannot be used before reconnecting it.
+   */
+  BLOBS_EXPORT bool IsConnected() const;
+
+
+  /** Call this method if the connection to the database server is lost during regular database operations.
+   *  This will reopen the connection to the server (if not already done) and then re-open the database on the server.
+   *  If the database was previously opened in MVCC mode, then it will be re-opened again in MVCC mode.
+   *  Note that the previous transaction is NOT continued. It is aborted the moment the lost connection is detected.
+   *  If the connection is still valid, then this operation does nothing.
+   * 
+   * @param openMode the open mode to open the database with on the database server.
+   */
+  BLOBS_EXPORT void Reconnect(OpenMode openMode = OpenMode::CreateIfNotExist);
+
+
   /** Returns a copy of the session handle, which identifies the session this database belongs to.
    */
   BLOBS_EXPORT Session::Handle GetSession() const;
@@ -582,11 +602,23 @@ public:
    */
   void AssignStickyLocks(std::unique_ptr<internal::HeldLocks> stickyLocks);
 
+  /** Called by Session::ConnectionLost() on all databases for that connection.
+   */
+  void SetDisconnected();
+
+  /** Returns the id, which identifies this database on the server
+   */
+  database_id GetId() const;
 
   const std::string name;
   const connection_id connectionId;
-  const database_id id;
 private:
+
+  /** An internal helper method used to throw the ConnectionLost exception if a database operation is performed with a 
+   *  broken server connection.
+   */
+  void CheckConnected();
+
   /** This method performs the actual read operation of ReadBlob() without checking for restricted ids.
    *  Read a blob with internal caching, which means that the client will ask the server to not resend the blob
    *  if the blob didn't change since the last transaction and if we are in the same transaction then the blob is simply
@@ -631,6 +663,10 @@ private:
   /** Another private overload but for UTF16 encoded database paths
    */
   BLOBS_EXPORT static Database* Open(const Session::Handle& session, const char* hostName, size_t hostNameLen, const wchar_t* databaseName, size_t databaseNameLen, OpenMode openMode, int port, bool mvcc);
+
+  /** Internal translation of Database open response codes
+   */
+  [[noreturn]] static void HandleDatabaseOpenError(const network::message::DatabaseOpenResponse& response, std::string_view databaseName);
 
   /** Sets the active mvcc mode to what was configured for this database (used when starting a new transaction) 
    *  and returns the mvcc mode for this database.
@@ -682,6 +718,12 @@ private:
     bool setting; // Controls whether the next transaction started for this database will be in MVCC mode (see SetMVCC)
   } mvcc;
   bool useStickyLocks; // controls whether this database automatically reacquires locks from the previous transaction
+  bool connected;      // set to false by SetDisconnected()
+  
+  /** The database's id on the server as assigned by the DatabaseOpenResponse.
+   *  This field is not constant, because to support Database::Reconnect() in which the server may assign this database a different id.
+   */
+  database_id id;
 
   /** The lock timeout in milliseconds for all read / write operations requiring a lock (0 = immediate timeout, -1 = infinite timeout[default])
    *  The default value is configured in Transaction::SetLockTimeout()

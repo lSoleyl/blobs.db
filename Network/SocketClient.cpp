@@ -52,6 +52,12 @@ void network::SocketClient::Reconnect() {
     // Since we are disconnected, the network thread has stopped.
     networkThread.join();
 
+    // Make sure the socket is closed and reset before starting reopening the connection and starting the new network client thread.
+    CloseSocket();
+
+    // We don't want to receive the message::NetworkException first after reconnecting
+    receiveQueue.Clear();
+    
     // Don't keep any previously queued messages in here. This would result in these 
     // messages being sent to the newly opened connection, which would result in error messages from the server
     ClearSendQueueForReconnect();
@@ -127,13 +133,10 @@ void network::SocketClient::NetworkThreadMain() {
 }
 
 
-
-
 void network::SocketClient::HandleSocketClosed() {
-  // Notify the client's main thread about this by simply posting a connection closed message into the message receive queue
-  status = Status::Disconnected;
-  receiveQueue.MessageReceived(message::ConnectionClosed::Create());
-  FIXME("Will this somehow terminate the client network thread? When is this being called?");
+  // By throwing an exception here, we will terminate the client's network thread AND post a NetworkException message into the receive queue and 
+  // set the client's status to disconnected.
+  throw std::exception("Connection to server lost");
 }
 
 void network::SocketClient::HandleMessageReceived(MessagePointer message) {

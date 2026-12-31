@@ -117,6 +117,11 @@ public:
    */
   void AbortDeadlock();
 
+  /** Called by Session::ConnectionLost() to abort a running transaction on the affected session when the connection is lost
+   */
+  static void AbortConnectionLost(Session& session);
+  
+
   /** Returns the currently running transaction or nullptr if no transaction is running.
    *  This is only used from within the ClientLib itself.
    * 
@@ -249,7 +254,7 @@ private:
   /** Used as final step in a transaction commit/abort. This will transfer all held locks as sticky locks into the corresponding databases to be
    *  used for the next transaction and finally clean up all transaction state, which will implicitly destroy all transaction objects.
    */
-  static void TransferAndClearState(const Session::Handle& session);
+  static void TransferAndClearState(Session& session);
 
   /** This method is used as part of TransferAndClearState() to transfer out all sticky locks from one transaction into their corresponding databases
    */

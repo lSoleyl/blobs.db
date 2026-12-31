@@ -343,9 +343,9 @@ struct Transaction::State {
    *  all writes during the transaction and will be used to construct the commit message from
    */
   DatabaseState& AccessDatabaseState(Database* database, std::unique_ptr<internal::HeldLocks> stickyLocks = nullptr) {
-    auto pos = forDatabase.find(database->id);
+    auto pos = forDatabase.find(database->GetId());
     if (pos == forDatabase.end()) {
-      pos = forDatabase.emplace(std::piecewise_construct, std::make_tuple(database->id), std::make_tuple(database, std::move(stickyLocks))).first;
+      pos = forDatabase.emplace(std::piecewise_construct, std::make_tuple(database->GetId()), std::make_tuple(database, std::move(stickyLocks))).first;
     } else {
       assert(!stickyLocks); // Otherwise we are trying to initialize the database's transaction state after it has already been initialized!
     }
@@ -425,43 +425,36 @@ bool Transaction::Commit(const Session::Handle& session) {
 
   TODO("Collect errors into a single error message and throw the error at the end (after reseting all state)");
   for (auto [client, transaction] : waitForReplies) {
-    auto response = client->AwaitMessage();
+    TODO("If connection lost or any other message, then try to handle it somehow consistently");
+    auto commitResponse = network.ExpectMessage<network::message::TransactionCommitResponse>(*client);
+    if (commitResponse->result == network::message::TransactionCommitResponse::Result::SUCCESS) {
+      // Update the cached versions of all written blobs for all databases involved in the commit
+      for (auto& commitEntry : *commitResponse) {
+        // Update the database cache from the written blobs.
+        // We don't necessarily need to have a database transaction state in case we performed an empty commit
+        // and just sent an empty TransactionCommit message for the first opened database (otherwise we would have no message to send).
+        FIXME("If we send a TransactionAbort instead of empty commits then we could perform more strict checking here and could maybe catch more logic errors");
+        if (auto dbState = transaction->state->GetDatabaseState(commitEntry.dbId)) {
+          auto database = dbState->database;
 
-    if (auto commitResponse = response.Get<network::message::TransactionCommitResponse>()) {
-      if (commitResponse->result == network::message::TransactionCommitResponse::Result::SUCCESS) {
-        // Update the cached versions of all written blobs for all databases involved in the commit
-        for (auto& commitEntry : *commitResponse) {
-          // Update the database cache from the written blobs.
-          // We don't necessarily need to have a database transaction state in case we performed an empty commit
-          // and just sent an empty TransactionCommit message for the first opened database (otherwise we would have no message to send).
-          FIXME("If we send a TransactionAbort instead of empty commits then we could perform more strict checking here and could maybe catch more logic errors");
-          if (auto dbState = transaction->state->GetDatabaseState(commitEntry.dbId)) {
-            auto database = dbState->database;
-
-            // Update each written blob's data in the database cache now
-            // Since writtenBlobs does NOT contain the special deletion blobs, we don't have to perform any filtering for these ids
-            for (auto& [location, data] : dbState->writtenBlobs) {
-              // Since we don't need the data in the writtenBlobs anymore, we can safely just move it into the cache to 
-              // save some reallocations
-              database->UpdateCacheForCommittedBlob(location, std::move(data), commitEntry.commitId, transaction->id);
-            }
-
-            TODO("We should probably also clear some old unused cache entries here, but how old is too old?");
+          // Update each written blob's data in the database cache now
+          // Since writtenBlobs does NOT contain the special deletion blobs, we don't have to perform any filtering for these ids
+          for (auto& [location, data] : dbState->writtenBlobs) {
+            // Since we don't need the data in the writtenBlobs anymore, we can safely just move it into the cache to 
+            // save some reallocations
+            database->UpdateCacheForCommittedBlob(location, std::move(data), commitEntry.commitId, transaction->id);
           }
+
+          TODO("We should probably also clear some old unused cache entries here, but how old is too old?");
         }
-      } else {
-        std::ostringstream error;
-        error << "Internal error: Unexpected result in Transaction::Commit(): " << commitResponse->result;
-        
-        TODO("Recover as good as possible from this scenario before throwing the exception to be able to continue execution with a new transaction");
-        TODO("Revoke all locks");
-        throw exception::InternalCommitError(error.str());
       }
     } else {
-      assert(false);
-      FIXME("If response == ConnectionClosed -> close databases, abort transaction, throw exception.");
-      TODO("It could also be a connection close message... handle it accordingly");
-      TODO("All other replies should return an unexpected server message exception");
+      std::ostringstream error;
+      error << "Internal error: Unexpected result in Transaction::Commit(): " << commitResponse->result;
+        
+      TODO("Recover as good as possible from this scenario before throwing the exception to be able to continue execution with a new transaction");
+      TODO("Revoke all locks");
+      throw exception::InternalCommitError(error.str());
     }
   }
 
@@ -475,7 +468,7 @@ bool Transaction::Commit(const Session::Handle& session) {
 
 
   // Reset all transaction state for all connections
-  TransferAndClearState(session);
+  TransferAndClearState(*session);
 
   TODO("Throw error if any");
 
@@ -494,12 +487,14 @@ bool Transaction::Abort(const Session::Handle& session) {
   // Send a transaction abort message to all server connections where we have active connections
   auto& network = session->Network();
   for (auto& [connectionId, transaction] : transactions.active) {
-    auto& client = network.Get(connectionId);
-    client.SendMessageToServer(network::message::TransactionAbort::Create());
+    // If the server connection was lost in between, don't attempt to send a message there
+    if (auto client = network.GetIfConnected(connectionId)) {
+      client->SendMessageToServer(network::message::TransactionAbort::Create());
+    }
   }
 
   // Then delete all transaction state to prevent any future commit if the aborted transaction
-  TransferAndClearState(session);
+  TransferAndClearState(*session);
 
   
   // We don't expect a confirmation from the server for a transaction abort message, which is fine since
@@ -537,15 +532,45 @@ void Transaction::AbortDeadlock() {
   // Notify all other database servers with active connections to abort them
   for (auto& [connectionId, transaction] : session->Transactions().active) {
     if (connectionId != this->connectionId) {
-      auto& client = network.Get(connectionId);
-      client.SendMessageToServer(network::message::TransactionAbort::Create());
+      // Don't attempt to send a transaction abort message to a server to which we have no connection.
+      // This can happen if the client gets a deadlock on one connection while the second has been lost due to 
+      // network issues. We don't want to crash in that case and properly transfer the locks.
+      if (auto client = network.GetIfConnected(connectionId)) {
+        client->SendMessageToServer(network::message::TransactionAbort::Create());
+      }
       // We don't expect any response to the abort message there is nothing to wait for
     }
   }
 
   // Finally clear all transaction state (This will delete `this`!)
+  TransferAndClearState(*session);
+}
+
+
+void Transaction::AbortConnectionLost(Session& session) {
+  assert(session.OwnsLock()); // should be only called from inside Network::Get(), which should in turn only be called after acquiring a session lock
+  
+  auto& network = session.Network();
+  auto& transactions = session.Transactions();
+  if (!transactions.IsRunning()) {
+    // No active transaction, nothing to do
+    return;
+  }
+  
+
+  // Notify all other database servers with active connections to abort them
+  for (auto& [connectionId, transaction] : transactions.active) {
+    // Only notify the servers to which we still have an active connection
+    if (auto client = network.GetIfConnected(connectionId)) {
+      client->SendMessageToServer(network::message::TransactionAbort::Create());
+    }
+    // We don't expect any response to the abort message there is nothing to wait for
+  }
+
+  // Finally clear all transaction state (This will delete the active transaction object!)
   TransferAndClearState(session);
 }
+
 
 
 Transaction* Transaction::Get(const Session::Handle& session, connection_id connectionId) {
@@ -565,7 +590,7 @@ Transaction& Transaction::Create(const Session::Handle& session, connection_id c
 Transaction::LockMode Transaction::GetLockType(Database* database, const BlobLocation& location) const {
   assert(session->OwnsLock());
 
-  if (auto dbState = state->GetDatabaseState(database->id)) {
+  if (auto dbState = state->GetDatabaseState(database->GetId())) {
     auto& locks = *dbState->heldLocks;
     if (locks.write.find(location) != locks.write.end()) {
       return LockMode::Write;
@@ -778,7 +803,7 @@ void Transaction::DeleteSegment(Database* database, segment_id segment) {
 
 std::optional<std::pair<const void*, blob_size>> Transaction::ReadBlob(Database* database, const BlobLocation& location) const {
   assert(session->OwnsLock());
-  if (auto dbState = state->GetDatabaseState(database->id)) {
+  if (auto dbState = state->GetDatabaseState(database->GetId())) {
   
     // Make sure, we don't attempt to read from a blob marked for deletion
     dbState->EnsureBlobNotDeleted(location);
@@ -797,7 +822,7 @@ std::optional<std::pair<const void*, blob_size>> Transaction::ReadBlob(Database*
 
 void Transaction::MergeBlobIdList(Database* database, segment_id segment, cluster_id cluster, std::vector<blob_id>& blobs) {
   assert(session->OwnsLock());
-  if (auto dbState = state->GetDatabaseState(database->id)) {
+  if (auto dbState = state->GetDatabaseState(database->GetId())) {
     assert(!dbState->IsClusterDeleted(segment, cluster)); // this should already be validated by the caller before attempting to merge the list
 
     // Remove blobs marked for deletion
@@ -829,7 +854,7 @@ void Transaction::MergeBlobIdList(Database* database, segment_id segment, cluste
 
 void Transaction::MergeClusterIdList(Database* database, segment_id segment, std::vector<cluster_id>& clusters) {
   assert(session->OwnsLock());
-  if (auto dbState = state->GetDatabaseState(database->id)) {
+  if (auto dbState = state->GetDatabaseState(database->GetId())) {
     assert(!dbState->IsSegmentDeleted(segment)); // this should already be validated by the caller before attempting to merge the list
 
     // Remove clusters marked for deletion
@@ -848,7 +873,7 @@ void Transaction::MergeClusterIdList(Database* database, segment_id segment, std
 
 void Transaction::MergeSegmentIdList(Database* database, std::vector<segment_id>& segments) {
   assert(session->OwnsLock());
-  if (auto dbState = state->GetDatabaseState(database->id)) {
+  if (auto dbState = state->GetDatabaseState(database->GetId())) {
     // Remove segments marked for deletion
     segments.erase(std::remove_if(segments.begin(), segments.end(), [=](segment_id segment) { return dbState->deletedSegments.count(segment) != 0; }), segments.end());
 
@@ -862,8 +887,8 @@ void Transaction::MergeSegmentIdList(Database* database, std::vector<segment_id>
 }
 
 
-void Transaction::TransferAndClearState(const Session::Handle& session) {
-  auto& transactions = session->Transactions();
+void Transaction::TransferAndClearState(Session& session) {
+  auto& transactions = session.Transactions();
 
   for (auto& [connectionId, transaction] : transactions.active) {
     transaction.TransferStickyLocks();

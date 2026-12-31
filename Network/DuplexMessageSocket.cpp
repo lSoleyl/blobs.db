@@ -34,12 +34,24 @@ void DuplexMessageSocket::CloseSocket() {
       throw network::exception("shutdown() failed with: ");
     }
     socket.Reset();
+
+    // Also reset the IO completion port. Otherwise we have a race condition in SocketClient::Reconnect(). 
+    // If a new message is enqueued with AccessSendQueue() before the network thread completes its SendData() method, 
+    // then SendData() is called twice for the first message to be sent, which should not happen.
+    ioCompletionPort = nullptr;
+
+    FIXME("If the socket is closed before a full message has been received, then we must also reset the receive data structure here!");
+    FIXME("If the socket is closed before a complete message has been sent, then we must also reset the send data structure here!");
   }
 }
 
 void DuplexMessageSocket::ClearSendQueueForReconnect() {
   std::scoped_lock<std::mutex> lock(send.mutex);
   send.queue.clear();
+
+  // Just clearing the buffers is a bit risky in case a send operation is currently in process, but that should usually not happen, because
+  // the socket is fully closed before a reconnect, so any incomplete IO operations should have been cancelled by then.
+  send.buffers.clear();
 }
 
 
@@ -139,6 +151,14 @@ void DuplexMessageSocket::SendData() {
   if (send.queue.empty()) {
     return; // nothing to send
   }
+
+  if (!send.buffers.empty()) {
+    // Current send has not yet been completed. ProcessSentData() will automatically call WSASend() on 
+    // all messages, which have been enqueued in the meantime.
+    assert(false); // In that case SendData() shouldn't have been called in the first place...
+    return;
+  }
+
   send.buffers.reserve(send.queue.size());
   for (auto& message : send.queue) {
     send.buffers.push_back({ static_cast<ULONG>(message->size), reinterpret_cast<char*>(message.Get()) });

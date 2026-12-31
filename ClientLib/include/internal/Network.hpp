@@ -6,13 +6,16 @@
 #include <sstream>
 
 namespace blobs {
+
+class Session;
+
 namespace network { class ClientInterface; }
 
 namespace internal {
 
 class Network {
 public:
-  Network();
+  Network(Session& session);
   ~Network();
 
   /** A handle class, which ensures that Release() is called on the connection id unless Keep() is called
@@ -66,6 +69,10 @@ public:
    */
   network::ClientInterface& GetOrReconnect(connection_id connectionId);
 
+  /** Returns a pointer to a previously initialized client connection instance, but only
+   *  if that client holds a currently connected connection, otherwise nullptr is returned.
+   */
+  network::ClientInterface* GetIfConnected(connection_id connectionId);
 
   /** A wrapper around Client::AwaitMessage, which will automatically translate a NetworkException message into a thrown blobs::Exception
    */
@@ -87,6 +94,11 @@ public:
 
 
 private:
+  /** The session to which this network class belongs (needed to be able to abort a running transaction in face of a connection abort)
+   *  This is NOT a session handle, because it is not known during construction of this object and it would introduce a cyclic refrence, which 
+   *  would keep the session alive forever.
+   */
+  blobs::Session& session;
 
   struct Connection {
     std::string host;

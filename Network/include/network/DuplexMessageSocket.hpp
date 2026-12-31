@@ -109,6 +109,7 @@ private:
 
   struct Send {
     std::vector<WSABUF> buffers; // Send buffers of the current send operation. If this is not empty, then a WSASend() is currently in progress
+                                 // A send buffer is just a tuple of (size,data) for the remaining message content to be sent
     std::deque<MessagePointer> queue;
     WSAOVERLAPPED overlapped;
     std::mutex mutex; // synchronizing access to the sendQueue between the network thread and the main thread

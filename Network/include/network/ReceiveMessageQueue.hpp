@@ -28,6 +28,13 @@ public:
   void MessageReceived(MessagePointer&& message);
 
 
+  /** Called during Reconnect() to clear the receive queue from all not yet processed messages.
+   *  This is important in case a ConnectionClosed message hasn't been processed yet to not process
+   *  this message first after reconnecting. This would confuse the client.
+   */
+  void Clear();
+
+
 private:
   std::mutex mutex;
   std::condition_variable messageReceived;

@@ -31,4 +31,10 @@ void ReceiveMessageQueue::MessageReceived(MessagePointer&& message) {
 }
 
 
+void ReceiveMessageQueue::Clear() {
+  std::scoped_lock<std::mutex> lock(mutex);
+  queue.clear();
+}
+
+
 }}

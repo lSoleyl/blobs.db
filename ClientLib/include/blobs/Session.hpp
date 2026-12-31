@@ -156,6 +156,11 @@ public:
    */
   void EraseDatabase(connection_id connectionId, database_id databaseId);
 
+  /** Called when the network detects a lost connection. This will abort any currently running transaction on this session
+   *  and mark all still opened databases for this connection as disconnected.
+   */
+  void ConnectionLost(connection_id connectionId);
+
   /** Returns a copy of the global session handle.
    */
   BLOBS_EXPORT static Handle GetGlobalSession();

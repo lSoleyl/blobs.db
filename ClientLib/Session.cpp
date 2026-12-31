@@ -3,6 +3,7 @@
 #include <blobs/Session.hpp>
 #include <blobs/Exception.hpp>
 #include <blobs/Transaction.hpp>
+#include <blobs/Database.hpp>
 #include <internal/Network.hpp>
 #include <internal/TransactionsState.hpp>
 #include <internal/DatabasesState.hpp>
@@ -18,7 +19,7 @@ Session::Handle Session::globalSession;
 struct Session::State {
   /** The state constructor will initialize the refCount to 1 and the Handle's Session* constructor will not increment it
    */
-  State() : refCount(1) {}
+  State(Session& session) : refCount(1), network(session) {}
 
   std::atomic<int> refCount;
   std::mutex mutex;
@@ -110,7 +111,7 @@ void Session::LockHandle::Unlock() {
 }
 
 
-Session::Session() : state(new State) {}
+Session::Session() : state(new State(*this)) {}
 Session::~Session() {}
 
 Session::Handle Session::Create() {
@@ -152,6 +153,18 @@ void Session::EraseDatabase(connection_id connectionId, database_id databaseId) 
   if (openedDatabases.empty()) {
     // The last database for this connection id has been closed, remove this entry from the databases state
     state->databases.erase(connectionId);
+  }
+}
+
+void Session::ConnectionLost(connection_id connectionId) {
+  // First abort any running transaction
+  Transaction::AbortConnectionLost(*this);
+
+  // Mark all databases as disconnected. This forces the user to manually reconnect each one 
+  // before they can be used again.
+  for (auto [dbId, database] : state->databases[connectionId].openedDatabases) {
+    // This will only set a flag in the database. It will NOT reduce the use count for the used client connection.
+    database->SetDisconnected();
   }
 }
 
